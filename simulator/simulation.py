@@ -281,6 +281,7 @@ def main() -> None:
         print(f"Starting {episode=}, sim seed={seed+episode}")
         run_simulation(env, seed + episode)
 
+    env.close()
 
 if __name__ == "__main__":
     main()
