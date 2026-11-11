@@ -26,6 +26,7 @@ POSN_X_NOISE = 1
 POSN_Y_NOISE = 1
 VEL_X_NOISE = 0.05
 VEL_Y_NOISE = 0.05
+SENSOR_RANGE = 50  # each vehicle only detects objects within this distance (x)
 
 MAX_STATIC_OBSTACLES = 3
 MAX_DYNAMIC_OBSTACLES = 3
@@ -153,9 +154,13 @@ def add_noise(
     for observation in observations:
         obs = observation.copy()
 
+        # sensor range: objects farther than SENSOR_RANGE (along x) are not detected
+        dx = np.abs(obs[1:, 1] - obs[0, 1])
+        obs[1:, 0] = np.where(dx > SENSOR_RANGE, 0.0, obs[1:, 0])
+
         # row 0 is the agent itself, so it is skipped here
         # as we assume the agent knows exactly where itself is
-        # we also look at observations with greater than 0.5 confidence of presence
+        # presence (column 0) is 1 for real, detected objects and 0 for empty or undetected rows
         valid_obs = obs[1:, 0] > 0.5
         valid_idx = np.where(valid_obs)[0] + 1
         added_noise = np.array(
