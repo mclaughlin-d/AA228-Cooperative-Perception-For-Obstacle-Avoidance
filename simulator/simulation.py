@@ -255,7 +255,6 @@ def run_simulation(env: gym.Env, seed: int) -> None:
     rng = np.random.default_rng(seed)
 
     place_agents_together(base_env)
-    observations = base_env.observation_type.observe()
     simulation_terminated = False
     timestep = 0
 
@@ -267,6 +266,7 @@ def run_simulation(env: gym.Env, seed: int) -> None:
         if timestep % RESPAWN_EVERY_N_TIMESTEPS == 0:
             add_obstacles(base_env, rng)
 
+        observations = base_env.observation_type.observe()
         noisy_obs = add_noise(observations, rng)
         ego_state = noisy_obs[0]  # observation of center vehicle
         other_states = noisy_obs[1:]  # observations of other agents
