@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 # knobs for the simulation
 NUM_EPISODES = 2
 NUM_STEPS = 1000
-POSN_X_NOISE = 0.05
-POSN_Y_NOISE = 0.05
+POSN_X_NOISE = 1
+POSN_Y_NOISE = 1
 VEL_X_NOISE = 0.05
 VEL_Y_NOISE = 0.05
 
