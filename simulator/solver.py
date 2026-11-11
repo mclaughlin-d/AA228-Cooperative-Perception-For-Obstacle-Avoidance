@@ -179,9 +179,10 @@ class POMCP:
         if crashed:
             reward = CRASH_REWARD
         else:
+            slow_penalty = -0.5 if ego[2] < 10 else 0.0
             speed_reward = ego[2] / TARGET_SPEEDS[-1]
             lane_change_reward = -0.1 * abs(target_lane - lane)
-            reward = float(speed_reward + lane_change_reward)
+            reward = float(slow_penalty + speed_reward + lane_change_reward)
 
 
         # observation bucket: is each lane blocked within LOOKAHEAD_X ahead?
