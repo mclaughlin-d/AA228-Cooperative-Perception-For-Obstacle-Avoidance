@@ -263,7 +263,7 @@ def run_simulation(env: gym.Env, seed: int) -> None:
     simulation_terminated = False
     timestep = 0
 
-    planner = POMCP(env=env, prior_policy=uniform_policy, rollout_policy=idle_biased_policy, seed=seed, observation_noise=[POSN_X_NOISE, POSN_Y_NOISE, VEL_X_NOISE, VEL_Y_NOISE])
+    planner = POMCP(env=env, rollout_policy=idle_biased_policy, seed=seed, observation_noise=[POSN_X_NOISE, POSN_Y_NOISE, VEL_X_NOISE, VEL_Y_NOISE])
 
     while not simulation_terminated:
         cleanup_obstacles(base_env)

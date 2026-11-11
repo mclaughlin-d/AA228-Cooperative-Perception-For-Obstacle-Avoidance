@@ -55,12 +55,11 @@ class POMCP:
        POMCP planner: Monte-Carlo Tree Search over particles sampled from the belief,
        with the tree branching on actions and observation buckets.
     """
-    def __init__(self, env, prior_policy, rollout_policy, seed, observation_noise, config=None):
+    def __init__(self, env, rollout_policy, seed, observation_noise, config=None):
         """
             New POMCP instance.
 
         :param config: the mcts configuration. Use default if None.
-        :param prior_policy: the prior policy used when expanding and selecting nodes
         :param rollout_policy: the rollout policy used to estimate the value of a leaf node
         """
         self.config = {
@@ -72,7 +71,6 @@ class POMCP:
         }
         self.env = env
         self.np_random = np.random.default_rng(seed)
-        self.prior_policy = prior_policy
         self.rollout_policy = rollout_policy
         self.observation_noise = observation_noise
 
@@ -104,7 +102,7 @@ class POMCP:
         if not node.children \
                 and depth < self.config['horizon'] \
                 and (not terminal or node == self.root):
-            node.expand(self.prior_policy(state, observation))
+            node.expand(list(Action))
 
         if not terminal:
             total_reward = self.evaluate(state, observation, total_reward, depth=depth)
@@ -129,7 +127,7 @@ class POMCP:
                 break
         return total_reward
 
-    def plan(self, observation):
+    def plan(self, observation) -> Action:
         self.reset()
         for i in range(self.config['episodes']):
             if (i+1) % 10 == 0:
@@ -214,12 +212,11 @@ class MCTSNode(Node):
     K = 1.0
     """ The value function first-order filter gain"""
 
-    def __init__(self, parent, planner, prior=1):
+    def __init__(self, parent, planner):
         super(MCTSNode, self).__init__(parent, planner)
         self.value = 0
-        self.prior = prior
 
-    def selection_rule(self):
+    def selection_rule(self) -> Action:
         if not self.children:
             return None
         # Tie best counts by best value
@@ -242,16 +239,15 @@ class MCTSNode(Node):
         else:
             return None
 
-    def expand(self, actions_distribution):
+    def expand(self, actions: Sequence[Action]):
         """
-            Expand a leaf node by creating a new child for each available action.
+            Expand a leaf node by creating a new child for each action.
 
-        :param actions_distribution: the list of available actions and their prior probabilities
+        :param actions: the actions to create children for
         """
-        actions, probabilities = actions_distribution
-        for i in range(len(actions)):
-            if actions[i] not in self.children:
-                self.children[actions[i]] = type(self)(self, self.planner, probabilities[i])
+        for action in actions:
+            if action not in self.children:
+                self.children[action] = type(self)(self, self.planner)
 
     def update(self, total_reward):
         """
@@ -276,7 +272,7 @@ class MCTSNode(Node):
         child = self.children[action]
         if observation is not None:
             if str(observation) not in child.children:
-                child.children[str(observation)] = MCTSNode(parent=child, planner=self.planner, prior=0)
+                child.children[str(observation)] = MCTSNode(parent=child, planner=self.planner)
             child = child.children[str(observation)]
         return child
 
