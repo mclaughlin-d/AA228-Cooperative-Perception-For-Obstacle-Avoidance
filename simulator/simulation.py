@@ -5,6 +5,10 @@ import argparse
 import math
 import numpy as np
 import random
+from collections.abc import Sequence
+from typing import cast
+from highway_env.envs.common.abstract import AbstractEnv
+from highway_env.road.road import Road
 from highway_env.vehicle.behavior import IDMVehicle
 from highway_env.vehicle.objects import Obstacle
 from highway_env.vehicle.kinematics import Vehicle
@@ -37,21 +41,21 @@ class AnimalObstacle(Vehicle):
 
     def __init__(
         self,
-        road,
-        position,
-        x_velocity,
-        y_velocity,
-    ):
+        road: Road,
+        position: Sequence[float],
+        x_velocity: float,
+        y_velocity: float,
+    ) -> None:
         heading = math.atan2(y_velocity, x_velocity)
         speed = np.linalg.norm(np.array([x_velocity, y_velocity]))
         super().__init__(road, position, heading, speed)
         self.vel = np.array([x_velocity, y_velocity]).astype(float)
 
-    def act(self, action=None):
+    def act(self, action: dict | str | None = None) -> None:
         # don't need this as we don't need to make predictions for this (not an 'agent')
         pass
 
-    def step(self, dt):
+    def step(self, dt: float) -> None:
         # TODO: modify behavior to be more random/animal-like
         # we can randomly change the velocity, add reversal behavior, etc
         self.position = self.position + self.vel * dt
@@ -61,7 +65,12 @@ class AnimalObstacle(Vehicle):
 # NOTE: I generated this function with Claude
 # By default, the agents are placed far apart in the simulation when multiple agents are used
 # this function moves them closer together, so it more closely resembles our desired "fleet"
-def place_agents_together(base_env, spacing=20.0, same_lane=True, clear=30.0):
+def place_agents_together(
+    base_env: AbstractEnv,
+    spacing: float = 20.0,
+    same_lane: bool = True,
+    clear: float = 30.0,
+) -> None:
     road = base_env.road
     agents = base_env.controlled_vehicles
     x0 = float(agents[0].position[0])
@@ -83,7 +92,7 @@ def place_agents_together(base_env, spacing=20.0, same_lane=True, clear=30.0):
     road.objects[:] = [o for o in road.objects if keep(o)]
 
 
-def make_env(controlled_vehicles=1):
+def make_env(controlled_vehicles: int = 1) -> gym.Env:
     env = gym.make(
         "highway-v0",
         config={
@@ -130,7 +139,9 @@ def make_env(controlled_vehicles=1):
     return env
 
 
-def add_noise(observations, rng):
+def add_noise(
+    observations: Sequence[np.ndarray], rng: np.random.Generator
+) -> list[np.ndarray]:
     noisy_observations = []
     for observation in observations:
         obs = observation.copy()
@@ -153,7 +164,7 @@ def add_noise(observations, rng):
     return noisy_observations
 
 
-def add_obstacles(base_env, rng):
+def add_obstacles(base_env: AbstractEnv, rng: np.random.Generator) -> None:
     road = base_env.road
     base_vehicle_x = float(base_env.controlled_vehicles[0].position[0])
 
@@ -173,20 +184,24 @@ def add_obstacles(base_env, rng):
                     base_vehicle_x + rng.uniform(100, 300),
                     rng.uniform(0.0, (LANES - 1) * 4.0),
                 ],  # TODO: best way to generate starting posn?
-                rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL),
-                rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL),
+                float(rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL)),
+                float(rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL)),
             )
         )
 
+def cleanup_obstacles(env: AbstractEnv) -> None:
+    road = env.road
+    pass
 
-def policy(agent_idx, noisy_obs):
+
+def policy(agent_idx: int, noisy_obs: np.ndarray) -> int:
     # This policy just drives in a straight line for the entire simulation
     return 1  # 1 = IDLE
 
 
-def run_simulation(env, seed):
+def run_simulation(env: gym.Env, seed: int) -> None:
     observations, info = env.reset(seed=seed)
-    base_env = env.unwrapped
+    base_env = cast(AbstractEnv, env.unwrapped)
     rng = np.random.default_rng(seed)
 
     place_agents_together(base_env)
@@ -224,7 +239,7 @@ def run_simulation(env, seed):
         timestep += 1
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Multi-Autonomous Vehicle Simulation")
     parser.add_argument(
         "--controlled_vehicles",
