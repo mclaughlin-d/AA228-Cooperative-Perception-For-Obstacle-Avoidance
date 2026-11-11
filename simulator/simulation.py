@@ -2,6 +2,7 @@ import gymnasium as gym
 import highway_env
 from matplotlib import pyplot as plt
 import argparse
+import logging
 import math
 import numpy as np
 import random
@@ -14,7 +15,9 @@ from highway_env.vehicle.objects import Obstacle
 from highway_env.vehicle.kinematics import Vehicle
 
 from config import LANES, LANE_WIDTH, TARGET_SPEEDS
-from solver import POMCP, uniform_policy, idle_biased_policy
+from solver import Action, POMCP, uniform_policy, idle_biased_policy
+
+logger = logging.getLogger(__name__)
 
 # knobs for the simulation
 NUM_EPISODES = 2
@@ -101,7 +104,7 @@ def make_env(controlled_vehicles: int = 1) -> gym.Env:
         config={
             "screen_width": 1800,
             "screen_height": 300,
-            "scaling": 8,
+            "scaling": 5,
             "centering_position": [
                 0.15,
                 0.5,
@@ -166,31 +169,50 @@ def add_noise(
         noisy_observations.append(obs)
     return noisy_observations
 
+def get_live_static_obstacles(road: Road) -> int:
+    """Returns count of obstacles"""
+    return sum(isinstance(o, Obstacle) for o in road.objects)
+
+def get_live_dynamic_obstacles(road: Road) -> int:
+    """Returns count of obstacles"""
+    return sum(isinstance(v, AnimalObstacle) for v in road.vehicles)
 
 def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
     road = cast(Road, env.road)
     base_vehicle_x = float(env.controlled_vehicles[0].position[0])
 
-    # this randomly generates from 1 up to MAX_STATIC_OBSTACLES obstacles
-    # these look like red rectangles in the simulation
-    for _ in range(int(rng.integers(1, MAX_STATIC_OBSTACLES + 1))):
-        lane = road.network.get_lane(("0", "1", int(rng.integers(LANES))))
-        road.objects.append(
-            Obstacle(road, lane.position(base_vehicle_x + rng.uniform(100, 300), 0))
-        )
-    # this randomly generates from 1 up to MAX_DYNAMIC_OBSTACLES obstacles
-    for _ in range(int(rng.integers(1, MAX_DYNAMIC_OBSTACLES + 1))):
-        road.vehicles.append(
-            AnimalObstacle(
-                road,
-                [
-                    base_vehicle_x + rng.uniform(100, 300),
-                    rng.uniform(0.0, (LANES - 1) * LANE_WIDTH),
-                ],  # TODO: best way to generate starting posn?
-                float(rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL)),
-                float(rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL)),
+    available_static = MAX_STATIC_OBSTACLES - get_live_static_obstacles(road)
+    available_dynamic = MAX_DYNAMIC_OBSTACLES - get_live_dynamic_obstacles(road)
+    
+    if (available_static > 0):
+        # this randomly generates from 1 up to MAX_STATIC_OBSTACLES obstacles
+        # these look like red rectangles in the simulation
+        logger.debug(f"{available_static=}")
+        logger.debug(f"get_live_static_obstacles={get_live_static_obstacles(road)}")
+        for _ in range(int(rng.integers(1, available_static + 1))):
+            lane = road.network.get_lane(("0", "1", int(rng.integers(LANES))))
+            road.objects.append(
+                Obstacle(road, lane.position(base_vehicle_x + rng.uniform(100, 300), 0))
             )
-        )
+        logger.debug(f"get_live_static_obstacles={get_live_static_obstacles(road)}")
+
+    if (available_dynamic > 0):
+        logger.debug(f"{available_dynamic=}")
+        logger.debug(f"get_live_dynamic_obstacles={get_live_dynamic_obstacles(road)}")
+        # this randomly generates from 1 up to MAX_DYNAMIC_OBSTACLES obstacles
+        for _ in range(int(rng.integers(1, available_dynamic + 1))):
+            road.vehicles.append(
+                AnimalObstacle(
+                    road,
+                    [
+                        base_vehicle_x + rng.uniform(100, 300),
+                        rng.uniform(0.0, (LANES - 1) * LANE_WIDTH),
+                    ],  # TODO: best way to generate starting posn?
+                    float(rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL)),
+                    float(rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL)),
+                )
+            )
+        logger.debug(f"get_live_dynamic_obstacles={get_live_dynamic_obstacles(road)}")
 
 def cleanup_obstacles(env: AbstractEnv) -> None:
     """Removes all offscreen objects, dictated by OFF_SCREEN_X_DISTANCE and OFF_SCREEN_Y_DISTANCE"""
@@ -212,10 +234,18 @@ def cleanup_obstacles(env: AbstractEnv) -> None:
             road.vehicles.remove(v)
 
 
-
-def policy(agent_idx: int, noisy_obs: np.ndarray) -> int:
-    # This policy just drives in a straight line for the entire simulation
-    return 1  # 1 = IDLE
+def describe_ahead(env: AbstractEnv, vehicle: Vehicle, max_distance: float = 100) -> str:
+    """Debug summary of everything within max_distance ahead of vehicle"""
+    road = cast(Road, env.road)
+    entries = []
+    for o in road.objects + road.vehicles:
+        if o in env.controlled_vehicles:
+            continue
+        dx = o.position[0] - vehicle.position[0]
+        if 0 < dx < max_distance:
+            lane = round(o.position[1] / LANE_WIDTH)
+            entries.append((dx, f"{type(o).__name__} {dx:.0f}m {lane=}"))
+    return "".join(f"\n{text}" for _, text in sorted(entries)) or " nothing"
 
 
 def run_simulation(env: gym.Env, seed: int) -> None:
@@ -250,6 +280,14 @@ def run_simulation(env: gym.Env, seed: int) -> None:
         actions = tuple(
             planner.plan(noisy_obs[i]) for i in range(len(base_env.controlled_vehicles))
         )
+
+        for i, v in enumerate(base_env.controlled_vehicles):
+            logger.debug(
+                f"t={timestep} car{i} x={v.position[0]:.0f} lane={v.lane_index[2]} "
+                f"speed={v.speed:.1f} action={Action(actions[i]).name}"
+            )
+            logger.debug(f"ahead of car{i}: {describe_ahead(base_env, v)}")
+
         observations, reward, terminated, truncated, info = env.step(actions)
 
         # TODO: terminate when any vehicles crash, or just the lead one?
@@ -261,6 +299,16 @@ def run_simulation(env: gym.Env, seed: int) -> None:
 
 
 def main() -> None:
+    logging.basicConfig(
+        level=logging.DEBUG,
+        format="%(asctime)s %(name)s %(levelname)s: %(message)s",
+        handlers=[
+            logging.FileHandler("simulation.log", mode="w"),
+            logging.StreamHandler(),
+        ],
+    )
+    logging.getLogger("solver").setLevel(logging.INFO) # mute solver logger.debug prints
+
     parser = argparse.ArgumentParser(description="Multi-Autonomous Vehicle Simulation")
     parser.add_argument(
         "--controlled_vehicles",
