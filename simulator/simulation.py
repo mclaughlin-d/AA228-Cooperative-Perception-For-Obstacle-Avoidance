@@ -71,7 +71,7 @@ def place_agents_together(
     same_lane: bool = True,
     clear: float = 30.0,
 ) -> None:
-    road = base_env.road
+    road = cast(Road, base_env.road)
     agents = base_env.controlled_vehicles
     x0 = float(agents[0].position[0])
     lane0 = int(agents[0].lane_index[2])
@@ -164,9 +164,9 @@ def add_noise(
     return noisy_observations
 
 
-def add_obstacles(base_env: AbstractEnv, rng: np.random.Generator) -> None:
-    road = base_env.road
-    base_vehicle_x = float(base_env.controlled_vehicles[0].position[0])
+def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
+    road = cast(Road, env.road)
+    base_vehicle_x = float(env.controlled_vehicles[0].position[0])
 
     # this randomly generates from 1 up to MAX_STATIC_OBSTACLES obstacles
     # these look like red rectangles in the simulation
@@ -190,7 +190,7 @@ def add_obstacles(base_env: AbstractEnv, rng: np.random.Generator) -> None:
         )
 
 def cleanup_obstacles(env: AbstractEnv) -> None:
-    road = env.road
+    road = cast(Road, env.road)
     pass
 
 
