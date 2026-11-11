@@ -110,6 +110,7 @@ def make_env(controlled_vehicles: int = 1) -> gym.Env:
                 0.5,
             ],
             "lanes_count": LANES,
+            "vehicles_count": 0,
             "controlled_vehicles": controlled_vehicles,
             "observation": {
                 "type": "MultiAgentObservation",
