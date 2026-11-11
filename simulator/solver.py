@@ -33,6 +33,8 @@ CRASH_DX = 5.0
 CRASH_DY = 2.0
 LOOKAHEAD_X = 30.0
 
+CRASH_REWARD = -20
+
 def observation_to_particle(obs: np.ndarray, noise, rng: np.random.Generator):
     ego = obs[0, 1:5].astype(float).copy()                    # this vehicle: x, y, vx, vy
     others = obs[1:][obs[1:, 0] > 0.5][:, 1:5].astype(float)  # rows with presence > 0.5
@@ -41,6 +43,11 @@ def observation_to_particle(obs: np.ndarray, noise, rng: np.random.Generator):
 
 def uniform_policy(state, observation):
     return np.arange(len(Action)), np.ones(len(Action)) / len(Action)
+
+def idle_biased_policy(state, observation):
+    p = np.full(len(Action), 0.1)
+    p[Action.IDLE] = 0.6
+    return np.arange(len(Action)), p
 
 
 class POMCP:
@@ -60,7 +67,7 @@ class POMCP:
             "episodes": 100,
             "gamma": 0.8,
             "horizon" : 5,
-            "temperature": 10,
+            "exploration_c": 10,
             "closed_loop": True
         }
         self.env = env
@@ -87,7 +94,7 @@ class POMCP:
         depth = 0
         terminal = False
         while depth < self.config['horizon'] and node.children and not terminal:
-            action = node.sampling_rule(temperature=self.config['temperature'])
+            action = node.sampling_rule(c=self.config['exploration_c'])
             observation, reward, terminal, truncated, _ = self.step(state, action)
             total_reward += self.config["gamma"] ** depth * reward
             node_observation = observation if self.config["closed_loop"] else None
@@ -170,7 +177,7 @@ class POMCP:
 
         # compute reward
         if crashed:
-            reward = -3
+            reward = CRASH_REWARD
         else:
             speed_reward = ego[2] / TARGET_SPEEDS[-1]
             lane_change_reward = -0.1 * abs(target_lane - lane)
@@ -219,19 +226,17 @@ class MCTSNode(Node):
         counts = self.all_argmax([self.children[a].count for a in actions])
         return actions[max(counts, key=(lambda i: self.children[actions[i]].get_value()))]
 
-    def sampling_rule(self, temperature=None):
+    def sampling_rule(self, c: float):
         """
-            Select an action from the node.
-            - if exploration is wanted with some temperature, follow the selection strategy.
-            - else, select the action with maximum visit count
+            Select an action to explore from this node, using the UCB1 selection strategy.
 
-        :param temperature: the exploration parameter, positive or zero
+        :param c: the UCB1 exploration constant, positive or zero
         :return: the selected action
         """
         if self.children:
             actions = list(self.children.keys())
             # Randomly tie best candidates with respect to selection strategy
-            indexes = [self.children[a].selection_strategy(temperature) for a in actions]
+            indexes = [self.children[a].selection_strategy(c) for a in actions]
             return actions[self.random_argmax(indexes, self.planner.np_random)]
         else:
             return None
@@ -274,18 +279,13 @@ class MCTSNode(Node):
             child = child.children[str(observation)]
         return child
 
-    def selection_strategy(self, temperature):
-        """
-            Select an action according to its value, prior probability and visit count.
-
-        :param temperature: the exploration parameter, positive or zero.
-        :return: the selected action with maximum value and exploration bonus.
-        """
+    def selection_strategy(self, c: float) -> float:
+        """UCB1: value plus an exploration bonus that grows until the action is retried."""
         if not self.parent:
             return self.get_value()
-
-        # return self.value + temperature * self.prior * np.sqrt(np.log(self.parent.count) / self.count)
-        return self.get_value() + temperature * len(self.parent.children) * self.prior/(self.count+1)
+        if self.count == 0:
+            return np.inf  # always try an untried action first
+        return self.get_value() + c * np.sqrt(np.log(self.parent.count) / self.count)
 
 
     def get_value(self):
