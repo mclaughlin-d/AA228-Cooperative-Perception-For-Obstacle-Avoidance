@@ -26,7 +26,9 @@ LANES = 3
 MAX_STATIC_OBSTACLES = 3
 MAX_DYNAMIC_OBSTACLES = 3
 
-RESPAWN_EVERY_X = 10
+RESPAWN_EVERY_N_TIMESTEPS = 10
+OFF_SCREEN_X_DISTANCE: int = 50
+OFF_SCREEN_Y_DISTANCE: int = 10
 
 MAX_ANIMAL_X_VEL = 5
 MAX_ANIMAL_Y_VEL = 5
@@ -190,8 +192,24 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
         )
 
 def cleanup_obstacles(env: AbstractEnv) -> None:
+    """Removes all offscreen objects, dictated by OFF_SCREEN_X_DISTANCE and OFF_SCREEN_Y_DISTANCE"""
+
     road = cast(Road, env.road)
-    pass
+    min_vehicle_x_position = min(v.position[0] for v in env.controlled_vehicles)
+
+    for o in list(road.objects):
+        if ((o.position[0] < min_vehicle_x_position - OFF_SCREEN_X_DISTANCE) or
+            abs(o.position[1]) > OFF_SCREEN_Y_DISTANCE):
+            road.objects.remove(o)
+
+    for v in list(road.vehicles):
+        if (v in env.controlled_vehicles):
+            continue
+
+        if ((v.position[0] < min_vehicle_x_position - OFF_SCREEN_X_DISTANCE) or 
+            abs(v.position[1]) > OFF_SCREEN_Y_DISTANCE):
+            road.vehicles.remove(v)
+
 
 
 def policy(agent_idx: int, noisy_obs: np.ndarray) -> int:
@@ -205,14 +223,14 @@ def run_simulation(env: gym.Env, seed: int) -> None:
     rng = np.random.default_rng(seed)
 
     place_agents_together(base_env)
-    add_obstacles(base_env, rng)
     observations = base_env.observation_type.observe()
     simulation_terminated = False
     timestep = 0
 
     while not simulation_terminated:
-        if timestep > 0 and timestep % RESPAWN_EVERY_X == 0:
-            # TODO: cleanup old obstacles
+        cleanup_obstacles(base_env)
+
+        if timestep % RESPAWN_EVERY_N_TIMESTEPS == 0:
             add_obstacles(base_env, rng)
 
         noisy_obs = add_noise(observations, rng)
