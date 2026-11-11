@@ -13,6 +13,9 @@ from highway_env.vehicle.behavior import IDMVehicle
 from highway_env.vehicle.objects import Obstacle
 from highway_env.vehicle.kinematics import Vehicle
 
+from config import LANES, LANE_WIDTH, TARGET_SPEEDS
+from solver import POMCP, uniform_policy
+
 # knobs for the simulation
 NUM_EPISODES = 2
 NUM_STEPS = 1000
@@ -20,8 +23,6 @@ POSN_X_NOISE = 0.05
 POSN_Y_NOISE = 0.05
 VEL_X_NOISE = 0.05
 VEL_Y_NOISE = 0.05
-
-LANES = 3
 
 MAX_STATIC_OBSTACLES = 3
 MAX_DYNAMIC_OBSTACLES = 3
@@ -132,7 +133,7 @@ def make_env(controlled_vehicles: int = 1) -> gym.Env:
                 "type": "MultiAgentAction",
                 "action_config": {
                     "type": "DiscreteMetaAction",
-                    "target_speeds": [0, 5, 10, 15, 20, 25, 30],
+                    "target_speeds": TARGET_SPEEDS,
                 },
             },
         },
@@ -184,7 +185,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                 road,
                 [
                     base_vehicle_x + rng.uniform(100, 300),
-                    rng.uniform(0.0, (LANES - 1) * 4.0),
+                    rng.uniform(0.0, (LANES - 1) * LANE_WIDTH),
                 ],  # TODO: best way to generate starting posn?
                 float(rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL)),
                 float(rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL)),
@@ -227,6 +228,8 @@ def run_simulation(env: gym.Env, seed: int) -> None:
     simulation_terminated = False
     timestep = 0
 
+    planner = POMCP(env=env, prior_policy=uniform_policy, rollout_policy=uniform_policy, seed=seed, observation_noise=[POSN_X_NOISE, POSN_Y_NOISE, VEL_X_NOISE, VEL_Y_NOISE])
+
     while not simulation_terminated:
         cleanup_obstacles(base_env)
 
@@ -245,7 +248,7 @@ def run_simulation(env: gym.Env, seed: int) -> None:
         # 3. store actions as previous actions and observations as previous, if we use previous
 
         actions = tuple(
-            policy(i, noisy_obs[i]) for i in range(len(base_env.controlled_vehicles))
+            planner.plan(noisy_obs[i]) for i in range(len(base_env.controlled_vehicles))
         )
         observations, reward, terminated, truncated, info = env.step(actions)
 
