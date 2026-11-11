@@ -10,6 +10,7 @@ from highway_env.vehicle.objects import Obstacle
 from highway_env.vehicle.kinematics import Vehicle
 
 # knobs for the simulation
+NUM_EPISODES = 2
 NUM_STEPS = 1000
 POSN_X_NOISE = 0.05
 POSN_Y_NOISE = 0.05
@@ -216,7 +217,7 @@ def run_simulation(env, seed):
         observations, reward, terminated, truncated, info = env.step(actions)
 
         # TODO: terminate when any vehicles crash, or just the lead one?
-        if any(v.crashed for v in base_env.controlled_vehicles):
+        if any(v.crashed for v in base_env.controlled_vehicles) or timestep >= NUM_STEPS:
             simulation_terminated = True
             print("SIMULATION TERMINATED")
 
@@ -234,15 +235,18 @@ def main():
     parser.add_argument(
         "--seed",
         type=int,
-        default=random.seed(),
+        default=random.randint(0, 10**6),
         help="Random seed to run the simulation with",
     )
 
     args = parser.parse_args()
     env = make_env(controlled_vehicles=args.controlled_vehicles)
     seed = args.seed
+    print(f"Starting base {seed=}")
 
-    run_simulation(env, seed)
+    for episode in range(NUM_EPISODES):
+        print(f"Starting {episode=}, sim seed={seed+episode}")
+        run_simulation(env, seed + episode)
 
 
 if __name__ == "__main__":
