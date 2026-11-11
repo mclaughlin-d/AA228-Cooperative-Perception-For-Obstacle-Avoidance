@@ -14,7 +14,7 @@ from highway_env.vehicle.objects import Obstacle
 from highway_env.vehicle.kinematics import Vehicle
 
 from config import LANES, LANE_WIDTH, TARGET_SPEEDS
-from solver import POMCP, uniform_policy
+from solver import POMCP, uniform_policy, idle_biased_policy
 
 # knobs for the simulation
 NUM_EPISODES = 2
@@ -101,7 +101,7 @@ def make_env(controlled_vehicles: int = 1) -> gym.Env:
         config={
             "screen_width": 1800,
             "screen_height": 300,
-            "scaling": 5,
+            "scaling": 8,
             "centering_position": [
                 0.15,
                 0.5,
@@ -228,7 +228,7 @@ def run_simulation(env: gym.Env, seed: int) -> None:
     simulation_terminated = False
     timestep = 0
 
-    planner = POMCP(env=env, prior_policy=uniform_policy, rollout_policy=uniform_policy, seed=seed, observation_noise=[POSN_X_NOISE, POSN_Y_NOISE, VEL_X_NOISE, VEL_Y_NOISE])
+    planner = POMCP(env=env, prior_policy=uniform_policy, rollout_policy=idle_biased_policy, seed=seed, observation_noise=[POSN_X_NOISE, POSN_Y_NOISE, VEL_X_NOISE, VEL_Y_NOISE])
 
     while not simulation_terminated:
         cleanup_obstacles(base_env)
