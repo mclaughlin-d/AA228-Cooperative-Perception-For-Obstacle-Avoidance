@@ -1,0 +1,249 @@
+import gymnasium as gym
+import highway_env
+from matplotlib import pyplot as plt
+import argparse
+import math
+import numpy as np
+import random
+from highway_env.vehicle.behavior import IDMVehicle
+from highway_env.vehicle.objects import Obstacle
+from highway_env.vehicle.kinematics import Vehicle
+
+# knobs for the simulation
+NUM_STEPS = 1000
+POSN_X_NOISE = 0.05
+POSN_Y_NOISE = 0.05
+VEL_X_NOISE = 0.05
+VEL_Y_NOISE = 0.05
+
+LANES = 3
+
+MAX_STATIC_OBSTACLES = 3
+MAX_DYNAMIC_OBSTACLES = 3
+
+RESPAWN_EVERY_X = 10
+
+MAX_ANIMAL_X_VEL = 5
+MAX_ANIMAL_Y_VEL = 5
+
+
+# extended from the Vehicle class
+# implemented here: https://github.com/Farama-Foundation/HighwayEnv/blob/main/highway_env/vehicle/kinematics.py
+class AnimalObstacle(Vehicle):
+    # These show up as yellow squares in the simulation
+    LENGTH = 1  # length in meters
+    WIDTH = 1  # width in meters
+
+    def __init__(
+        self,
+        road,
+        position,
+        x_velocity,
+        y_velocity,
+    ):
+        heading = math.atan2(y_velocity, x_velocity)
+        speed = np.linalg.norm(np.array([x_velocity, y_velocity]))
+        super().__init__(road, position, heading, speed)
+        self.vel = np.array([x_velocity, y_velocity]).astype(float)
+
+    def act(self, action=None):
+        # don't need this as we don't need to make predictions for this (not an 'agent')
+        pass
+
+    def step(self, dt):
+        # TODO: modify behavior to be more random/animal-like
+        # we can randomly change the velocity, add reversal behavior, etc
+        self.position = self.position + self.vel * dt
+        self.on_state_update()
+
+
+# NOTE: I generated this function with Claude
+# By default, the agents are placed far apart in the simulation when multiple agents are used
+# this function moves them closer together, so it more closely resembles our desired "fleet"
+def place_agents_together(base_env, spacing=20.0, same_lane=True, clear=30.0):
+    road = base_env.road
+    agents = base_env.controlled_vehicles
+    x0 = float(agents[0].position[0])
+    lane0 = int(agents[0].lane_index[2])
+
+    for i, v in enumerate(agents):
+        lane_id = lane0 if same_lane else (lane0 + i) % LANES
+        index = ("0", "1", lane_id)
+        lane = road.network.get_lane(index)
+        v.position = np.array(lane.position(x0 - i * spacing, 0.0), dtype=float)
+        v.heading = lane.heading_at(x0 - i * spacing)
+        v.speed = float(agents[0].speed)
+        v.lane_index = v.target_lane_index = index
+        v.lane = lane
+
+    lo, hi = x0 - (len(agents) - 1) * spacing - clear, x0 + clear
+    keep = lambda o: o in agents or not (lo < o.position[0] < hi)
+    road.vehicles[:] = [v for v in road.vehicles if keep(v)]
+    road.objects[:] = [o for o in road.objects if keep(o)]
+
+
+def make_env(controlled_vehicles=1):
+    env = gym.make(
+        "highway-v0",
+        config={
+            "screen_width": 1800,
+            "screen_height": 300,
+            "scaling": 5,
+            "centering_position": [
+                0.15,
+                0.5,
+            ],
+            "lanes_count": LANES,
+            "controlled_vehicles": controlled_vehicles,
+            "observation": {
+                "type": "MultiAgentObservation",
+                "observation_config": {
+                    "type": "Kinematics",
+                    "vehicles_count": 10,
+                    # names the features used in observation
+                    # here, we observe whether or not grid is occupied, as well as
+                    # motion features (velocity and angle)
+                    "features": ["presence", "x", "y", "vx", "vy", "cos_h", "sin_h"],
+                    "features_range": {
+                        "x": [-100, 100],
+                        "y": [-100, 100],
+                        "vx": [-20, 20],
+                        "vy": [-20, 20],
+                    },
+                    "normalize": False,
+                    "include_obstacles": True,
+                    "absolute": True,  # TODO: absolute or relative?
+                },
+            },
+            # DiscreteMetaAction is middle layer between discrete and continuous
+            "action": {
+                "type": "MultiAgentAction",
+                "action_config": {
+                    "type": "DiscreteMetaAction",
+                    "target_speeds": [0, 5, 10, 15, 20, 25, 30],
+                },
+            },
+        },
+        render_mode="human",
+    )
+    return env
+
+
+def add_noise(observations, rng):
+    noisy_observations = []
+    for observation in observations:
+        obs = observation.copy()
+
+        # row 0 is the agent itself, so it is skipped here
+        # as we assume the agent knows exactly where itself is
+        # we also look at observations with greater than 0.5 confidence of presence
+        valid_obs = obs[1:, 0] > 0.5
+        valid_idx = np.where(valid_obs)[0] + 1
+        added_noise = np.array(
+            [
+                POSN_X_NOISE,
+                POSN_Y_NOISE,
+                VEL_X_NOISE,
+                VEL_Y_NOISE,
+            ]
+        )
+        obs[valid_idx, 1:5] += rng.normal(0.0, added_noise, size=(len(valid_idx), 4))
+        noisy_observations.append(obs)
+    return noisy_observations
+
+
+def add_obstacles(base_env, rng):
+    road = base_env.road
+    base_vehicle_x = float(base_env.controlled_vehicles[0].position[0])
+
+    # this randomly generates from 1 up to MAX_STATIC_OBSTACLES obstacles
+    # these look like red rectangles in the simulation
+    for _ in range(int(rng.integers(1, MAX_STATIC_OBSTACLES + 1))):
+        lane = road.network.get_lane(("0", "1", int(rng.integers(LANES))))
+        road.objects.append(
+            Obstacle(road, lane.position(base_vehicle_x + rng.uniform(100, 300), 0))
+        )
+    # this randomly generates from 1 up to MAX_DYNAMIC_OBSTACLES obstacles
+    for _ in range(int(rng.integers(1, MAX_DYNAMIC_OBSTACLES + 1))):
+        road.vehicles.append(
+            AnimalObstacle(
+                road,
+                [
+                    base_vehicle_x + rng.uniform(100, 300),
+                    rng.uniform(0.0, (LANES - 1) * 4.0),
+                ],  # TODO: best way to generate starting posn?
+                rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL),
+                rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL),
+            )
+        )
+
+
+def policy(agent_idx, noisy_obs):
+    # This policy just drives in a straight line for the entire simulation
+    return 1  # 1 = IDLE
+
+
+def run_simulation(env, seed):
+    observations, info = env.reset(seed=seed)
+    base_env = env.unwrapped
+    rng = np.random.default_rng(seed)
+
+    place_agents_together(base_env)
+    add_obstacles(base_env, rng)
+    observations = base_env.observation_type.observe()
+    simulation_terminated = False
+    timestep = 0
+
+    while not simulation_terminated:
+        if timestep > 0 and timestep % RESPAWN_EVERY_X == 0:
+            # TODO: cleanup old obstacles
+            add_obstacles(base_env, rng)
+
+        noisy_obs = add_noise(observations, rng)
+        ego_state = noisy_obs[0]  # observation of center vehicle
+        other_states = noisy_obs[1:]  # observations of other agents
+
+        # TODO: solver here
+        # 1. fuse observations of other vehicles
+        #   May be able to just pass in entire observations array with agent idx
+        # 2. plan for all agents
+        #   TODO: share planned actions as well?
+        # 3. store actions as previous actions and observations as previous, if we use previous
+
+        actions = tuple(
+            policy(i, noisy_obs[i]) for i in range(len(base_env.controlled_vehicles))
+        )
+        observations, reward, terminated, truncated, info = env.step(actions)
+
+        # TODO: terminate when any vehicles crash, or just the lead one?
+        if any(v.crashed for v in base_env.controlled_vehicles):
+            simulation_terminated = True
+            print("SIMULATION TERMINATED")
+
+        timestep += 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Multi-Autonomous Vehicle Simulation")
+    parser.add_argument(
+        "--controlled_vehicles",
+        type=int,
+        default=1,
+        help="Number of autonomous vehicles in the simulation",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=random.seed(),
+        help="Random seed to run the simulation with",
+    )
+
+    args = parser.parse_args()
+    env = make_env(controlled_vehicles=args.controlled_vehicles)
+    seed = args.seed
+
+    run_simulation(env, seed)
+
+
+if __name__ == "__main__":
+    main()
