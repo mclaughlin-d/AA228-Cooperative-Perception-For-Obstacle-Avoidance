@@ -1,0 +1,91 @@
+\documentclass[twoside,11pt]{article}
+
+\usepackage{aa228-jmlr2e}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{lipsum}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{cleveref}
+\usepackage{subcaption}
+\usepackage{url}
+
+
+\begin{document}
+
+% More details can be found here: https://aa228.stanford.edu/final-project/
+\title{Final Project Proposal: Cooperative Perception for Autonomous Blockage Avoidance Under Uncertainty}
+\newcommand{\shorttitle}{Cooperative Perception for Autonomous Blockage Avoidance Under Uncertainty} 
+
+%===========================================
+% Fill in your names and emails
+%===========================================
+\name{Cole Tofflemire}
+\email{cmtoffle@stanford.edu}
+
+\name{Dani McLaughlin}
+\email{danimcln@stanford.edu}
+
+\name{Phillip Spannagel}
+\email{pspannag@stanford.edu}
+
+\maketitle
+
+\section{Goal}
+A common issue in autonomous driving today is making continuous progress around blockages without human intervention. Blockages may be modeled as deterministic, such as garbage trucks, meter maids or mail couriers with predictable stop and go behavior. Blockages may also take on purely stochastic behaviors, for example herds of wild animals who don’t understand the rules of the road, and whose motivations are not observable.   
+
+A single autonomous vehicle must rely on its own sensor measurements to choose appropriate trajectories, whereas a fleet of autonomous vehicles operating together is capable of sharing sensor readings and beliefs about obstacles, progressively enhancing performance for the whole fleet. In this project, we aim to determine whether or not sharing information between a fleet of autonomous vehicles enhances obstacle avoidance, and to what degree.  
+
+Success for this project is defined as first creating a POMDP model of our problem and learning optimal policies for both the information and no-information sharing cases, and then quantitatively comparing the policies in test situations. Optimal policies are defined as minimizing the time to reach the goal state around an obstacle, through a collision-free path.
+
+Autonomous vehicles are an increasingly maturing technology, with many successful examples on the roads today. Despite this, they are still not ubiquitous enough to meaningfully study the value of the information they can share, and prior research focuses mainly on intersection management, rather than coordination in obstacle avoidance (\cite{RiosTorres2017}). This makes our question interesting to study.
+
+
+\section{Decision Making}
+We will model the autonomous vehicle blockage handling problem using a decision hierarchy in which the high-level behavioral decisions are represented through a POMDP (\cite{Paden2016}). At each timestep t the vehicle’s state will be represented by its x and y coordinates as well as its velocity. 
+  The actions taken will be high-level actions such as:
+Maintain speed,
+accelerate/decelerate,
+lane change left/right,
+Abort lane change,
+Nudge out of lane left/right,
+Nudge forward,
+Reverse, and
+Turn left/right.
+These actions will be translated to trajectories, represented as a forward looking set of states combining position and velocity.
+
+The transition between states will be modeled by the vehicle’s current velocity. The action taken will modify the vehicle’s velocity, which will then determine the next state when multiplied by the delta timestep of our simulation dt. 
+Because this is a POMDP, a belief state will also be maintained. At each timestep, this will contain the x and y coordinates of obstacles in the vehicle’s path, as well as the “class” of obstacle. For obstacles believed to be static, the state is simply the believed x and y coordinates. For dynamic obstacles, this will also contain some model of motion for the obstacle.   
+
+There will be negative reward for colliding with obstacles, as well as for additional time added to the journey. The “terminal” state which avoids the obstacle will have a large positive reward.  
+
+Observations will consist of simulated x and y coordinates of each obstacle as well as their classes and motion models. For simplicity, we will start by simply simulating new x and y coordinates for each obstacle, rather than simulating multiple sensor measurements and combining them.  
+
+This problem is sequential because the vehicle must perform a series of actions for an indeterminate amount of time to avoid the obstacle. Furthermore, we intend to study dynamic blockages. The states of dynamic blockages will change over time, necessitating a sequential decision making strategy. Compared to static blocks, they may require only a single trajectory generation step to find the optimal path.  
+
+
+\section{Sources of Uncertainty}
+In our problem, there are multiple types of uncertainty. There is state uncertainty, as the state of the obstacles (obstacle positions and types) are observed by the vehicle and may be noisy. The measurement of obstacle positions will be modeled with mean-zero additive Gaussian noise to simulate this uncertainty.  
+
+There is the potential for outcome uncertainty, as vehicle controls may not have an exact effect due to environmental conditions such as surface friction causing wheel slip. For simplicity, we will start by assuming all controls applied are exact, but will add this uncertainty as a stretch goal.   
+
+There is also model uncertainty, as the model must learn the class of each obstacle. For example, the model may be incorrect at any given point based on the belief of whether the obstacle is static or dynamic. A discrete set of possible obstacle types will be created. The uncertainty over which obstacle class a given obstacle belongs to will be modeled as a discrete distribution.  
+
+Finally, there is interaction uncertainty. Each kind of obstacle in the environment may behave differently when they see a vehicle approaching. For example, a bird encountering a large vehicle may simply fly away, while a bison might charge. It will be the responsibility of the solution to learn the expected outcome of these interactions over time.
+
+
+\section{Sketches of Solution (Optional)}
+We will use POMCP, a Monte-Carlo search algorithm for POMDPs (\cite{Silver2010}), to learn an optimal decision making policy. Using the metrics in Section 1, we will compare the policies learned for the lead and following vehicles between the cases with and without information sharing. 
+
+Simulation will progress from a simple 2D grid-world to a continuous 2D environment with unrestricted movement and arbitrarily shaped obstacles. We will model sensor measurements initially as just x and y coordinates, but will transition to generating 2D point clouds (to simulate lidar readings) as a stretch. 
+
+\section{AI Disclosure Statement}
+In this project proposal, we used AI tools to gather reference sources, such as relevant papers to investigate, that explored similar problems as our topic. We provided AI with a high level overview of our topic, and asked it to generate peer-reviewed sources. We then reviewed these sources to understand how they defined actions, observations and rewards, so that we could apply this same structure to our specific problem. 
+
+\section{References}
+{\renewcommand{\section}[2]{}%
+\bibliographystyle{plain}
+\bibliography{references}
+}
+
+\end{document}
