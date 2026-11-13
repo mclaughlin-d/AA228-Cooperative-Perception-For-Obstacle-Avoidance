@@ -72,9 +72,9 @@ def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
     envs: dict[int, gym.Env] = {}
     rows = []
     for scenario in scenarios:
-        env = envs.setdefault(
-            scenario.num_agents, make_env(scenario.num_agents, render_mode=None)
-        )
+        if scenario.num_agents not in envs:
+            envs[scenario.num_agents] = make_env(scenario.num_agents, render_mode=None)
+        env = envs[scenario.num_agents]
         for seed in range(seeds):
             for share_information in (False, True):
                 result = run_simulation(env, seed, scenario, share_information)

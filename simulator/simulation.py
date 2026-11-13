@@ -263,23 +263,16 @@ def setup_scenario(
 class EpisodeResult:
     crashed: list[bool]
     reached_goal: list[bool]
-    # agent positions at every simulation step (finer than the planner's timestep)
-    paths: list[np.ndarray] = field(default_factory=list)
     # one entry per timestep, each holding one value per agent
-    positions: list[np.ndarray] = field(default_factory=list)
     speeds: list[np.ndarray] = field(default_factory=list)
-    target_lanes: list[list[int]] = field(default_factory=list)
     actions: list[tuple[Action, ...]] = field(default_factory=list)
     frames: list[np.ndarray] = field(default_factory=list)
-    obstacle_positions: list[np.ndarray] = field(default_factory=list)
 
 
 def record_state(env: gym.Env, result: EpisodeResult) -> None:
     base_env = cast(AbstractEnv, env.unwrapped)
     agents = base_env.controlled_vehicles
-    result.positions.append(np.array([v.position for v in agents]))
     result.speeds.append(np.array([v.speed for v in agents]))
-    result.target_lanes.append([int(v.target_lane_index[2]) for v in agents])
     if env.render_mode == "rgb_array":
         result.frames.append(env.render())
 
@@ -317,20 +310,10 @@ def run_simulation(
     )
 
     agents = base_env.controlled_vehicles
-    road = cast(Road, base_env.road)
     result = EpisodeResult(
         crashed=[False] * len(agents), reached_goal=[False] * len(agents)
     )
-    result.obstacle_positions = [o.position.copy() for o in road.objects]
     record_state(env, result)
-
-    road_step = road.step
-
-    def step_and_record_path(dt: float) -> None:
-        road_step(dt)
-        result.paths.append(np.array([v.position for v in agents]))
-
-    road.step = step_and_record_path
 
     while not simulation_terminated:
         if scenario is None:
