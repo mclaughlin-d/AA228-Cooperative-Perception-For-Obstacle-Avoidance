@@ -1,7 +1,7 @@
-""" 
+"""
 Adapted from https://github.com/eleurent/rl-agents/blob/master/rl_agents/agents/tree_search/mcts.py
 """
-from __future__ import annotations
+
 import logging
 import numpy as np
 from collections.abc import Sequence
@@ -19,13 +19,14 @@ class Action(IntEnum):
     FASTER = 3
     SLOWER = 4
 
+
 # action -> (speed index change (vx), lane change (vy))
 ACTION_EFFECTS = {
-    Action.LANE_LEFT:  ( 0, -1),
-    Action.LANE_RIGHT: ( 0,  1),
-    Action.FASTER:     ( 1,  0),
-    Action.SLOWER:     (-1,  0),
-    Action.IDLE:       ( 0,  0),
+    Action.LANE_LEFT: (0, -1),
+    Action.LANE_RIGHT: (0, 1),
+    Action.FASTER: (1, 0),
+    Action.SLOWER: (-1, 0),
+    Action.IDLE: (0, 0),
 }
 
 LANE_CHANGE_TIME = 1.0  # seconds to move one lane (one step)
@@ -36,14 +37,17 @@ LOOKAHEAD_X = 30.0
 
 CRASH_REWARD = -20
 
+
 def observation_to_particle(obs: np.ndarray, noise, rng: np.random.Generator):
-    ego = obs[0, 1:5].astype(float).copy()                    # this vehicle: x, y, vx, vy
+    ego = obs[0, 1:5].astype(float).copy()  # this vehicle: x, y, vx, vy
     others = obs[1:][obs[1:, 0] > 0.5][:, 1:5].astype(float)  # rows with presence > 0.5
     others = others + rng.normal(0.0, noise, size=others.shape)
     return ego, others
 
+
 def uniform_policy(state, observation):
     return np.arange(len(Action)), np.ones(len(Action)) / len(Action)
+
 
 def idle_biased_policy(state, observation):
     p = np.full(len(Action), 0.1)
@@ -53,9 +57,10 @@ def idle_biased_policy(state, observation):
 
 class POMCP:
     """
-       POMCP planner: Monte-Carlo Tree Search over particles sampled from the belief,
-       with the tree branching on actions and observation buckets.
+    POMCP planner: Monte-Carlo Tree Search over particles sampled from the belief,
+    with the tree branching on actions and observation buckets.
     """
+
     def __init__(self, env, rollout_policy, seed, config=None):
         """
             New POMCP instance.
@@ -66,16 +71,17 @@ class POMCP:
         self.config = {
             "episodes": 100,
             "gamma": 0.8,
-            "horizon" : 5,
+            "horizon": 5,
             "exploration_c": 10,
-            "closed_loop": True
+            "closed_loop": True,
         }
         self.env = env
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
 
-        self.dt = 1.0 / env.unwrapped.config["policy_frequency"] # how many seconds each step covers
-
+        self.dt = (
+            1.0 / env.unwrapped.config["policy_frequency"]
+        )  # how many seconds each step covers
 
     def reset(self):
         self.root = MCTSNode(parent=None, planner=self)
@@ -91,17 +97,19 @@ class POMCP:
         total_reward = 0
         depth = 0
         terminal = False
-        while depth < self.config['horizon'] and node.children and not terminal:
-            action = node.sampling_rule(c=self.config['exploration_c'])
+        while depth < self.config["horizon"] and node.children and not terminal:
+            action = node.sampling_rule(c=self.config["exploration_c"])
             observation, reward, terminal, truncated, _ = self.step(state, action)
             total_reward += self.config["gamma"] ** depth * reward
             node_observation = observation if self.config["closed_loop"] else None
             node = node.get_child(action, observation=node_observation)
             depth += 1
 
-        if not node.children \
-                and depth < self.config['horizon'] \
-                and (not terminal or node == self.root):
+        if (
+            not node.children
+            and depth < self.config["horizon"]
+            and (not terminal or node == self.root)
+        ):
             node.expand(list(Action))
 
         if not terminal:
@@ -129,10 +137,12 @@ class POMCP:
 
     def plan(self, observation, observation_noise) -> Action:
         self.reset()
-        for i in range(self.config['episodes']):
-            if (i+1) % 10 == 0:
-                logger.debug('{} / {}'.format(i+1, self.config['episodes']))
-            particle = observation_to_particle(observation, observation_noise, self.np_random)
+        for i in range(self.config["episodes"]):
+            if (i + 1) % 10 == 0:
+                logger.debug("{} / {}".format(i + 1, self.config["episodes"]))
+            particle = observation_to_particle(
+                observation, observation_noise, self.np_random
+            )
             self.run(particle, None)
         return self.root.selection_rule()
 
@@ -149,7 +159,9 @@ class POMCP:
 
         # ego only stores actual speed, not the target speed level
         # find the nearest level, then step up/down one and clamp to the list
-        speed_idx = int(np.argmin(np.abs(np.asarray(TARGET_SPEEDS) - ego[2])))  # nearest target speed
+        speed_idx = int(
+            np.argmin(np.abs(np.asarray(TARGET_SPEEDS) - ego[2]))
+        )  # nearest target speed
         speed_idx = min(max(speed_idx + d_speed_idx, 0), len(TARGET_SPEEDS) - 1)
         ego[2] = TARGET_SPEEDS[speed_idx]
 
@@ -182,19 +194,18 @@ class POMCP:
             lane_change_reward = -0.1 * abs(target_lane - lane)
             reward = float(slow_penalty + speed_reward + lane_change_reward)
 
-
         # observation bucket: is each lane blocked within LOOKAHEAD_X ahead?
         dx = objects[:, 0] - ego[0]
         ahead = (dx > 0) & (dx < LOOKAHEAD_X)
         lane_of = np.rint(objects[:, 1] / LANE_WIDTH)
         obs_bucket = tuple(bool(np.any(ahead & (lane_of == l))) for l in range(LANES))
-        
+
         # From gym env.step() -> observation, reward, terminal, truncated, _
         return obs_bucket, reward, crashed, False, {}
 
 
 class Node:
-    def __init__(self, parent: Node | None, planner: POMCP) -> None:
+    def __init__(self, parent: "Node | None", planner: POMCP) -> None:
         self.parent = parent
         self.planner = planner
         self.children: dict = {}
@@ -222,7 +233,9 @@ class MCTSNode(Node):
         # Tie best counts by best value
         actions = list(self.children.keys())
         counts = self.all_argmax([self.children[a].count for a in actions])
-        return actions[max(counts, key=(lambda i: self.children[actions[i]].get_value()))]
+        return actions[
+            max(counts, key=(lambda i: self.children[actions[i]].get_value()))
+        ]
 
     def sampling_rule(self, c: float):
         """
@@ -272,7 +285,9 @@ class MCTSNode(Node):
         child = self.children[action]
         if observation is not None:
             if str(observation) not in child.children:
-                child.children[str(observation)] = MCTSNode(parent=child, planner=self.planner)
+                child.children[str(observation)] = MCTSNode(
+                    parent=child, planner=self.planner
+                )
             child = child.children[str(observation)]
         return child
 
@@ -283,7 +298,6 @@ class MCTSNode(Node):
         if self.count == 0:
             return np.inf  # always try an untried action first
         return self.get_value() + c * np.sqrt(np.log(self.parent.count) / self.count)
-
 
     def get_value(self):
         return self.value
