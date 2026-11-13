@@ -197,10 +197,10 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                     )
                 )
             else:
-                lane = road.network.get_lane(("0", "1", 0))  # must be in rightmost lane
-                speed = rng.integers(TARGET_SPEEDS[-1] * 0.7, TARGET_SPEEDS[-1])
-                direction = -1 if rng.integers(0, 1) == 0 else 1
-                x_velocity = speed * direction
+                lane = road.network.get_lane(
+                    ("0", "1", LANES - 1)
+                )  # must be in rightmost lane
+                x_velocity = rng.integers(TARGET_SPEEDS[-1] * 0.7, TARGET_SPEEDS[-1])
                 road.vehicles.append(
                     StopAndGoObstacle(
                         road,
