@@ -4,3 +4,4 @@ highway-env==1.12.1
 numpy==2.5.3
 matplotlib==3.11.2
 pygame-ce==2.5.8  # rendering for highway-env
+shapely==2.2.0

@@ -1,0 +1,119 @@
+"""
+Generates the results comparing information sharing against no sharing
+
+    python generate_results.py
+        runs the blockage scenario in both modes and saves every rendered frame and an
+        animation of each run
+
+    python scenario.py --count 50 --seed 0 --out scenarios.json
+    python generate_results.py --scenarios scenarios.json
+        also runs every scenario in both modes and saves the outcomes and a summary as csv
+"""
+# NOTE: I generated this code with Claude
+# It is purely non-behavioral, used for the purposes of interpreting the results.
+
+import argparse
+import os
+
+import gymnasium as gym
+import numpy as np
+import pandas as pd
+from PIL import Image
+
+from scenario import Scenario, blockage_scenario, load_scenarios
+from simulation import EpisodeResult, make_env, run_simulation
+from solver import Action
+
+MODES = [(False, "No sharing"), (True, "Sharing")]
+
+LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
+
+
+def run_blockage(seed: int) -> dict[bool, EpisodeResult]:
+    scenario = blockage_scenario()
+    env = make_env(scenario.num_agents, render_mode="rgb_array")
+    results = {
+        sharing: run_simulation(env, seed, scenario, share_information=sharing)
+        for sharing, _ in MODES
+    }
+    env.close()
+    return results
+
+
+def save_blockage_visuals(seed: int, out: str) -> None:
+    """One image per timestep and one animation for each mode"""
+    os.makedirs(out, exist_ok=True)
+    results = run_blockage(seed)
+    for sharing, _ in MODES:
+        name = f"blockage_{'sharing' if sharing else 'no_sharing'}"
+        frames = [Image.fromarray(frame) for frame in results[sharing].frames]
+        frames[0].save(os.path.join(out, f"{name}.gif"), save_all=True, append_images=frames[1:], duration=500, loop=0)
+        for timestep, frame in enumerate(frames):
+            frame.save(os.path.join(out, f"{name}_t{timestep:02d}.png"))
+    print(f"Saved frames and animations to {out}")
+
+
+def summarize(result: EpisodeResult) -> dict:
+    """Episode-level outcome; the episode ends at the first crash, so per-agent outcomes after it are unknown"""
+    actions = np.array(result.actions)
+    return {
+        "success": all(result.reached_goal) and not any(result.crashed),
+        "crashed": any(result.crashed),
+        "timeout": not all(result.reached_goal) and not any(result.crashed),
+        "crashed_agents": " ".join(str(i) for i, c in enumerate(result.crashed) if c),
+        "timesteps": len(result.actions),
+        "lane_changes_per_agent": float(np.isin(actions, LANE_CHANGES).sum(axis=0).mean()),
+        "slower_actions_per_agent": float((actions == Action.SLOWER).sum(axis=0).mean()),
+        "mean_speed": float(np.mean(result.speeds)),
+    }
+
+
+def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
+    envs: dict[int, gym.Env] = {}
+    rows = []
+    for scenario in scenarios:
+        env = envs.setdefault(
+            scenario.num_agents, make_env(scenario.num_agents, render_mode=None)
+        )
+        for seed in range(seeds):
+            for share_information in (False, True):
+                result = run_simulation(env, seed, scenario, share_information)
+                rows.append(
+                    {
+                        "scenario": scenario.name,
+                        "seed": seed,
+                        "sharing": share_information,
+                        "num_agents": scenario.num_agents,
+                        **summarize(result),
+                    }
+                )
+        print(f"Finished {scenario.name}", flush=True)
+    for env in envs.values():
+        env.close()
+    return rows
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Sharing vs. no sharing results")
+    parser.add_argument("--seed", type=int, default=0, help="Seed of the blockage scenario run")
+    parser.add_argument("--out", default="../figures", help="Folder for the frames and animations")
+    parser.add_argument("--scenarios", help="Scenario file to compare both modes on")
+    parser.add_argument("--seeds", type=int, default=1, help="Seeds to run per scenario")
+    parser.add_argument("--csv", default="results.csv", help="Where the outcome of every episode is saved")
+    parser.add_argument("--summary", default="summary.csv", help="Where the averages per mode are saved")
+    args = parser.parse_args()
+
+    save_blockage_visuals(args.seed, args.out)
+
+    if args.scenarios:
+        results = pd.DataFrame(evaluate(load_scenarios(args.scenarios), args.seeds))
+        results.to_csv(args.csv, index=False)
+        by_mode = results.groupby("sharing")
+        summary = by_mode[["success", "crashed", "timeout", "lane_changes_per_agent", "mean_speed"]].mean()
+        summary.insert(0, "episodes", by_mode.size())
+        summary.to_csv(args.summary)
+        print(f"Wrote {args.csv} and {args.summary}")
+
+
+if __name__ == "__main__":
+    main()

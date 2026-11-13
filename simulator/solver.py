@@ -1,6 +1,7 @@
 """ 
 Adapted from https://github.com/eleurent/rl-agents/blob/master/rl_agents/agents/tree_search/mcts.py
 """
+from __future__ import annotations
 import logging
 import numpy as np
 from collections.abc import Sequence
@@ -55,7 +56,7 @@ class POMCP:
        POMCP planner: Monte-Carlo Tree Search over particles sampled from the belief,
        with the tree branching on actions and observation buckets.
     """
-    def __init__(self, env, rollout_policy, seed, observation_noise, config=None):
+    def __init__(self, env, rollout_policy, seed, config=None):
         """
             New POMCP instance.
 
@@ -72,7 +73,6 @@ class POMCP:
         self.env = env
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
-        self.observation_noise = observation_noise
 
         self.dt = 1.0 / env.unwrapped.config["policy_frequency"] # how many seconds each step covers
 
@@ -127,12 +127,12 @@ class POMCP:
                 break
         return total_reward
 
-    def plan(self, observation) -> Action:
+    def plan(self, observation, observation_noise) -> Action:
         self.reset()
         for i in range(self.config['episodes']):
             if (i+1) % 10 == 0:
                 logger.debug('{} / {}'.format(i+1, self.config['episodes']))
-            particle = observation_to_particle(observation, self.observation_noise, self.np_random)
+            particle = observation_to_particle(observation, observation_noise, self.np_random)
             self.run(particle, None)
         return self.root.selection_rule()
 
