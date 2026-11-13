@@ -1,22 +1,22 @@
-import gymnasium as gym
-import highway_env
-from matplotlib import pyplot as plt
 import argparse
 import logging
 import math
-import numpy as np
 import random
 from collections.abc import Sequence
 from typing import cast
+
+import gymnasium as gym
+import highway_env
+import numpy as np
+from config import LANE_WIDTH, LANES, TARGET_SPEEDS
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.road.road import Road
 from highway_env.vehicle.behavior import IDMVehicle
-from highway_env.vehicle.objects import Obstacle
 from highway_env.vehicle.kinematics import Vehicle
-
-from config import LANES, LANE_WIDTH, TARGET_SPEEDS
-from solver import Action, POMCP, uniform_policy, idle_biased_policy
+from highway_env.vehicle.objects import Obstacle
+from matplotlib import pyplot as plt
 from obstacle import AnimalObstacle, StopAndGoObstacle
+from solver import POMCP, Action, idle_biased_policy, uniform_policy
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ POSN_X_NOISE = 1
 POSN_Y_NOISE = 1
 VEL_X_NOISE = 0.05
 VEL_Y_NOISE = 0.05
-NUM_OTHER_VEHICLES = 0
+NUM_OTHER_VEHICLES = 10
 SENSOR_RANGE = 50  # each vehicle only detects objects within this distance (x)
 
 MAX_STATIC_OBSTACLES = 3
@@ -36,6 +36,8 @@ MAX_DYNAMIC_OBSTACLES = 3
 RESPAWN_EVERY_N_TIMESTEPS = 10
 OFF_SCREEN_X_DISTANCE: int = 50
 OFF_SCREEN_Y_DISTANCE: int = 10
+
+MAX_TIMESTEPS_STUCK = 20
 
 MAX_ANIMAL_X_VEL = 5
 MAX_ANIMAL_Y_VEL = 5
@@ -263,6 +265,12 @@ def run_simulation(env: gym.Env, seed: int) -> None:
     simulation_terminated = False
     timestep = 0
 
+    # Track whether any vehicles are stuck, and if so, end the simulation
+    # each list item is the last x position, and the number of steps since update
+    last_x_posns: list[tuple[float, int]] = [
+        (v.position[0], 0) for v in base_env.controlled_vehicles
+    ]
+
     planner = POMCP(
         env=env,
         rollout_policy=idle_biased_policy,
@@ -288,6 +296,16 @@ def run_simulation(env: gym.Env, seed: int) -> None:
                 f"speed={v.speed:.1f} action={Action(actions[i]).name}"
             )
             logger.debug(f"ahead of car{i}: {describe_ahead(base_env, v)}")
+
+            # update location tracking - TODO determine appropriate threshold
+            if abs(last_x_posns[i][0] - v.position[0]) <= 0.01:
+                last_x_posns[i] = (v.position[0], last_x_posns[i][1] + 1)
+            else:
+                last_x_posns[i] = (v.position[0], 0)
+
+            if last_x_posns[i][1] >= MAX_TIMESTEPS_STUCK:
+                print("SIMULATION TERMINATED (vehicle stuck)")
+                simulation_terminated = True
 
         observations, reward, terminated, truncated, info = env.step(actions)
 
