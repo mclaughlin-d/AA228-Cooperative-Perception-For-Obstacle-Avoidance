@@ -12,8 +12,8 @@ class AnimalObstacle(Vehicle):
     An obstacle which is meant to behave like an Animal on the road.
     """
 
-    LENGTH = 1  # length in meters
-    WIDTH = 1  # width in meters
+    LENGTH = 1.5  # length in meters
+    WIDTH = 1.5  # width in meters
     REACTION_DISTANCE = 3  # distance at which animal reacts to vehicle
     SPEED_CHANGE_FACTOR = 2  # factor by which speed increases (or decreases)
     BEHAVIOR_CHANGE_TIMESTEPS = 5
@@ -35,6 +35,7 @@ class AnimalObstacle(Vehicle):
         self.total_time = 0
         self.last_time_reacted = None
         self.rng = rng
+        self.reacting = False
 
     def act(self, action: dict | str | None = None) -> None:
         # don't need this as we don't need to make predictions for this (not an 'agent')
@@ -60,18 +61,22 @@ class AnimalObstacle(Vehicle):
             self.heading = self.default_heading + math.pi
 
         self.last_time_reacted = self.total_time
+        self.reacting = True
 
     def step(self, dt: float) -> None:
         self.total_time += 1
-        if (
-            self.last_time_reacted is not None
-            and self.total_time - self.last_time_reacted
-        ) % self.BEHAVIOR_CHANGE_TIMESTEPS == 0:
-            self.speed = self.default_speed
-            self.heading = self.default_heading
-            self.last_time_reacted = None
+        if not self.reacting:
+            self._modify_behavior_if_close()
+        else:
+            if (
+                self.last_time_reacted is not None
+                and self.total_time - self.last_time_reacted
+            ) % self.BEHAVIOR_CHANGE_TIMESTEPS == 0:
+                self.speed = self.default_speed
+                self.heading = self.default_heading
+                self.last_time_reacted = None
+                self.reacting = False
 
-        self._modify_behavior_if_close()
         self.position = self.position + self.velocity * dt
         self.on_state_update()
 

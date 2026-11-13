@@ -27,7 +27,7 @@ POSN_X_NOISE = 1
 POSN_Y_NOISE = 1
 VEL_X_NOISE = 0.05
 VEL_Y_NOISE = 0.05
-NUM_OTHER_VEHICLES = 10
+NUM_OTHER_VEHICLES = 0
 SENSOR_RANGE = 50  # each vehicle only detects objects within this distance (x)
 
 MAX_STATIC_OBSTACLES = 3
@@ -278,16 +278,6 @@ def run_simulation(env: gym.Env, seed: int) -> None:
 
         observations = base_env.observation_type.observe()
         noisy_obs = add_noise(observations, rng)
-        ego_state = noisy_obs[0]  # observation of center vehicle
-        other_states = noisy_obs[1:]  # observations of other agents
-
-        # TODO: solver here
-        # 1. fuse observations of other vehicles
-        #   May be able to just pass in entire observations array with agent idx
-        # 2. plan for all agents
-        #   TODO: share planned actions as well?
-        # 3. store actions as previous actions and observations as previous, if we use previous
-
         actions = tuple(
             planner.plan(noisy_obs[i]) for i in range(len(base_env.controlled_vehicles))
         )
