@@ -194,6 +194,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                         ],  # TODO: best way to generate starting posn?
                         float(rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL)),
                         float(rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL)),
+                        rng,
                     )
                 )
             else:
@@ -206,8 +207,8 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                         road,
                         lane.position(base_vehicle_x + rng.uniform(100, 300), 0),
                         float(x_velocity),
-                        10,
-                        3,
+                        10,  # stop interval (timesteps between stops)
+                        20,  # stop time (timesteps vehicle stops for)
                         float(x_velocity) * 0.1,
                     )
                 )

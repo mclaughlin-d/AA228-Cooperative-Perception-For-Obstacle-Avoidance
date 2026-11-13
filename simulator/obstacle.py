@@ -14,6 +14,9 @@ class AnimalObstacle(Vehicle):
 
     LENGTH = 1  # length in meters
     WIDTH = 1  # width in meters
+    REACTION_DISTANCE = 3  # distance at which animal reacts to vehicle
+    SPEED_CHANGE_FACTOR = 2  # factor by which speed increases (or decreases)
+    BEHAVIOR_CHANGE_TIMESTEPS = 5
 
     def __init__(
         self,
@@ -21,20 +24,55 @@ class AnimalObstacle(Vehicle):
         position: Sequence[float],
         x_velocity: float,
         y_velocity: float,
+        rng: np.random.Generator,
     ) -> None:
         heading = math.atan2(y_velocity, x_velocity)
         speed = np.linalg.norm(np.array([x_velocity, y_velocity]))
         super().__init__(road, position, heading, speed)
-        self.vel = np.array([x_velocity, y_velocity]).astype(float)
+
+        self.default_speed = self.speed
+        self.default_heading = self.heading
+        self.total_time = 0
+        self.last_time_reacted = None
+        self.rng = rng
 
     def act(self, action: dict | str | None = None) -> None:
         # don't need this as we don't need to make predictions for this (not an 'agent')
         pass
 
+    def _modify_behavior_if_close(self) -> None:
+        nearby_vehicles = [
+            v
+            for v in self.road.vehicles
+            if v is not self
+            and np.linalg.norm(v.position - self.position) < self.REACTION_DISTANCE
+        ]
+
+        if len(nearby_vehicles) == 0:
+            return
+
+        action = self.rng.integers(0, 3)
+        if action == 0:  # stop
+            self.speed = 0
+        elif action == 1:  # speed up
+            self.speed = self.default_speed * self.SPEED_CHANGE_FACTOR
+        elif action == 2:  # reverse direction
+            self.heading = self.default_heading + math.pi
+
+        self.last_time_reacted = self.total_time
+
     def step(self, dt: float) -> None:
-        # TODO: modify behavior to be more random/animal-like
-        # we can randomly change the velocity, add reversal behavior, etc
-        self.position = self.position + self.vel * dt
+        self.total_time += 1
+        if (
+            self.last_time_reacted is not None
+            and self.total_time - self.last_time_reacted
+        ) % self.BEHAVIOR_CHANGE_TIMESTEPS == 0:
+            self.speed = self.default_speed
+            self.heading = self.default_heading
+            self.last_time_reacted = None
+
+        self._modify_behavior_if_close()
+        self.position = self.position + self.velocity * dt
         self.on_state_update()
 
 
@@ -64,7 +102,6 @@ class StopAndGoObstacle(Vehicle):
         super().__init__(road, position, heading, speed)
 
         # velocity along the road
-        self.vel = np.array([x_velocity, 0]).astype(float)
         self.x_vel_limit = x_velocity
         # how fast/slow the vehicle accelerates
         self.x_acceleration = x_acceleration
@@ -87,19 +124,19 @@ class StopAndGoObstacle(Vehicle):
         self.total_time += 1
 
         if self.state == StopAndGoState.ACCELERATING:
-            x_vel = max(self.x_vel_limit, self.vel[0] + self.x_acceleration * dt)
-            self.vel = np.array([x_vel, 0]).astype(float)
+            x_vel = min(self.x_vel_limit, self.speed + self.x_acceleration * dt)
+            self.speed = x_vel
 
             if x_vel == self.x_vel_limit:
                 self.state = StopAndGoState.DRIVING
 
         elif self.state == StopAndGoState.DECELERATING:
-            x_vel = max(0, self.vel[0] - self.x_acceleration * dt)
-            self.vel = np.array([x_vel, 0]).astype(float)
+            x_vel = max(0, self.speed - self.x_acceleration * dt)
+            self.speed = x_vel
 
             if x_vel == 0:
                 self.state = StopAndGoState.STOPPED
-                self.last_stop_end_timestep = self.total_time
+                self.last_stop_start_timestep = self.total_time
 
         elif self.state == StopAndGoState.DRIVING:
             if (
@@ -109,7 +146,8 @@ class StopAndGoObstacle(Vehicle):
                 self.last_stop_start_timestep = self.total_time
 
         elif self.state == StopAndGoState.STOPPED:
-            if (self.total_time - self.last_stop_end_timestep) >= self.stop_time:
+            if (self.total_time - self.last_stop_start_timestep) >= self.stop_time:
                 self.state = StopAndGoState.ACCELERATING
 
-        self.position = self.position + self.vel * dt
+        self.position = self.position + self.velocity * dt
+        self.on_state_update()
