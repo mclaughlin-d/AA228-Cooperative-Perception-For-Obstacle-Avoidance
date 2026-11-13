@@ -134,6 +134,7 @@ class StopAndGoObstacle(Vehicle):
 
             if x_vel == self.x_vel_limit:
                 self.state = StopAndGoState.DRIVING
+                self.last_stop_end_timestep = self.total_time
 
         elif self.state == StopAndGoState.DECELERATING:
             x_vel = max(0, self.speed - self.x_acceleration * dt)

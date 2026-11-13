@@ -27,7 +27,7 @@ POSN_X_NOISE = 1
 POSN_Y_NOISE = 1
 VEL_X_NOISE = 0.05
 VEL_Y_NOISE = 0.05
-NUM_OTHER_VEHICLES = 10
+NUM_OTHER_VEHICLES = 0
 SENSOR_RANGE = 50  # each vehicle only detects objects within this distance (x)
 
 MAX_STATIC_OBSTACLES = 3
