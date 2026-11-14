@@ -98,11 +98,11 @@ def to_observation(agent: RoadObject, detections: Detections) -> tuple[np.ndarra
     """
 
     # Filter out objects that are behind the agent by greater than the rear cutoff
-    ahead = [d for d in detections.values() if d[0][0] > agent.position[0] - REAR_CUTOFF]
+    filtered = [d for d in detections.values() if d[0][0] > agent.position[0] - REAR_CUTOFF]
 
     # Create the observation, which includes the agent's own state and the 
-    # states of the objects ahead
-    states = [true_state(agent)] + [state for state, _ in ahead]
-    sigmas = [sigma for _, sigma in ahead]
+    # states of the filtered objects
+    states = [true_state(agent)] + [state for state, _ in filtered]
+    sigmas = [sigma for _, sigma in filtered]
     observation = np.column_stack([np.ones(len(states)), np.array(states)])
     return observation, np.array(sigmas).reshape(-1, 4)
