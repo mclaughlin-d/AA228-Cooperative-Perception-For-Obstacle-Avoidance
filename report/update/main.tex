@@ -1,0 +1,83 @@
+\documentclass[twoside,11pt]{article}
+
+\usepackage{aa228-jmlr2e}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{lipsum}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{cleveref}
+\usepackage{subcaption}
+\usepackage{url}
+
+\usepackage{graphicx} % Required for inserting images
+\usepackage{float}    % Required for the [H] placement specifier
+\usepackage{enumitem}
+
+\setlist{itemsep=1pt, topsep=2pt, parsep=0pt, partopsep=0pt}
+
+
+\begin{document}
+
+% More details can be found here: https://aa228.stanford.edu/final-project/
+\title{Project Status Update: Cooperative Perception for Autonomous Blockage Avoidance Under Uncertainty}
+\newcommand{\shorttitle}{Cooperative Perception for Autonomous Blockage Avoidance Under Uncertainty} 
+
+%===========================================
+% Fill in your names and emails
+%===========================================
+\name{Cole Tofflemire}
+\email{cmtoffle@stanford.edu}
+
+\name{Dani McLaughlin}
+\email{danimcln@stanford.edu}
+
+\name{Phillip Spannagel}
+\email{pspannag@stanford.edu}
+
+\maketitle
+
+\section{Problem Statement}
+In autonomous driving, blockages commonly result in stuck scenarios due to the vehicle failing to make decisions around blockages. This project aims to address the problem of uncertainty in blockage handling by employing established and novel methods. Although blockage handling is a broad and complex topic, our focus is on the specific performance improvements gained through information sharing between a fleet of autonomous vehicles. As autonomous technology proliferates, belief states may be shared between fleets of vehicles in real time to reduce uncertainty. This is especially important with blockages, which involves high interaction uncertainty.
+
+\section{Current Progress}
+The project leverages the Highway Env simulator from the Farama Foundation \citep{highway-env}, an open-source Gym simulation environment that provides a foundation for simulating road environments, road users, and vehicle dynamics. The following features have been implemented to extend the environment for our use case: 
+\begin{enumerate}
+    \item Static and dynamic obstacles and realistic sensor measurement.
+    \item A working POMCP policy was implemented, adapted from the rl-agents library.
+    \item Information sharing is enabled between agents in a basic form: each agent can plan on the pooled observations of the whole fleet.
+    \item Preliminary sharing vs.\ no-sharing result (Appendix): sharing gives a simultaneous fleet lane change; no-sharing is more reactive than proactive.
+\end{enumerate}
+
+The following tasks are not yet complete:
+\begin{enumerate}
+    \item \textbf{Other uncertainty:} complex vehicle dynamics (outcome); reactivity (interaction).
+    \item \textbf{Simulator enhancements:} trip time, distance metrics; urban road networks.
+    \item \textbf{POMCP updates:} tie rewards to success criteria (currently collisions, speed, lane changes only); go beyond averaged observations, model communication latency, and share beliefs or planned actions.
+\end{enumerate}
+
+\section{Revised Timeline}
+
+\begin{itemize}
+\item \textbf{11/15--11/21:} simulation enhancements (uncertainty, road geometry, metrics); iterate on POMCP with more complex interactions.
+\item \textbf{11/22--11/28:} finalize success metrics (trip time, distance); add costs such as communication latency and study their effects.
+\item \textbf{11/29--12/05:} write and revise the report.
+\end{itemize}
+
+\newpage
+\section{Appendix}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.99\linewidth]{sharing_frames.png}
+    \caption{The effect of information sharing in a lane chage collision avoidance scenario. The entire fleet lane changes simultaneously as soon as the information is shared.}
+    \label{fig:placeholder}
+\end{figure}
+
+
+\section{AI Disclosure Statement}
+AI tools were not used to write this report. So far, we have used LLMs in order to generate small examples of our simulator API’s usage, and to assist with small code changes (utility functions, type hints). AI tools have helped discover relevant python libraries, and have aided in tedious development activities such as plotting and results formatting.
+
+\bibliography{references}
+
+
+\end{document}
