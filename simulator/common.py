@@ -1,0 +1,75 @@
+"""Shared settings"""
+
+from dataclasses import dataclass
+from enum import IntEnum
+
+LANES = 3
+LANE_WIDTH = 4.0  # meters; highway-env StraightLane.DEFAULT_WIDTH
+TARGET_SPEEDS = [0, 5, 10, 15, 20, 25, 30]  # m/s; DiscreteMetaAction speed levels
+
+
+class Action(IntEnum):
+    LANE_LEFT = 0
+    IDLE = 1
+    LANE_RIGHT = 2
+    FASTER = 3
+    SLOWER = 4
+
+
+# action -> (speed index change (vx), lane change (vy))
+ACTION_EFFECTS = {
+    Action.LANE_LEFT: (0, -1),
+    Action.LANE_RIGHT: (0, 1),
+    Action.FASTER: (1, 0),
+    Action.SLOWER: (-1, 0),
+    Action.IDLE: (0, 0),
+}
+
+
+@dataclass
+class AgentMetrics:
+    distance: float = 0.0  # distance traveled, in meters
+    max_speed: float = 0.0
+    mean_speed: float = 0.0
+    crashed: bool = False
+    reached_goal: bool = False
+    timesteps_driving: int = 0
+    num_lane_left: int = 0
+    num_lane_right: int = 0
+    num_idle: int = 0
+    num_faster: int = 0
+    num_slower: int = 0
+
+
+def add_action_to_metric(metric: AgentMetrics, action: Action):
+    if action == Action.LANE_LEFT:
+        metric.num_lane_left += 1
+    elif action == Action.IDLE:
+        metric.num_idle += 1
+    elif action == Action.LANE_RIGHT:
+        metric.num_lane_right += 1
+    elif action == Action.FASTER:
+        metric.num_faster += 1
+    elif action == Action.SLOWER:
+        metric.num_slower += 1
+
+
+def print_metric(metric: AgentMetrics, idx: int):
+    print(f"-- Metrics for Agent {idx} --")
+
+    print("Travel metrics:")
+    print(f"\tdistance: {metric.distance:.2f} m")
+    print(f"\tmax_speed: {metric.max_speed:.2f} m/s")
+    print(f"\tmean_speed: {metric.mean_speed:.2f} m/s")
+    print(f"\ttimesteps: {metric.timesteps_driving}")
+
+    print("Goal metrics:")
+    print(f"\tReached goal: {metric.reached_goal}")
+    print(f"\tCrashed: {metric.crashed}")
+
+    print("Decision metrics:")
+    print(f"\tlane left: {metric.num_lane_left}")
+    print(f"\tlane right: {metric.num_lane_right}")
+    print(f"\tidle: {metric.num_idle}")
+    print(f"\tfaster: {metric.num_faster}")
+    print(f"\tslower: {metric.num_slower}")

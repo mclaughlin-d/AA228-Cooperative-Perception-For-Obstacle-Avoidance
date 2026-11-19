@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
-from config import LANES, LANE_WIDTH, TARGET_SPEEDS
+from common import LANES, LANE_WIDTH, TARGET_SPEEDS
 
 # m/s; the platoon cruises at top speed, otherwise followers break formation to overtake the lead
 START_SPEED = float(TARGET_SPEEDS[-1])
@@ -46,7 +46,9 @@ def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
     for _ in range(int(rng.integers(1, 4))):
         # every blockage leaves at least one lane open
         blocked = rng.choice(LANES, size=int(rng.integers(1, LANES)), replace=False)
-        static_obstacles += [(round(float(distance), 1), int(lane)) for lane in sorted(blocked)]
+        static_obstacles += [
+            (round(float(distance), 1), int(lane)) for lane in sorted(blocked)
+        ]
         distance += rng.uniform(80.0, 150.0)
 
     animals = [
@@ -90,14 +92,18 @@ def load_scenarios(path: str) -> list[Scenario]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate a random test set of scenarios")
+    parser = argparse.ArgumentParser(
+        description="Generate a random test set of scenarios"
+    )
     parser.add_argument("--count", type=int, default=50)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default="scenarios.json")
     args = parser.parse_args()
 
     rng = np.random.default_rng(args.seed)
-    scenarios = [random_scenario(rng, f"random_{args.seed}_{i}") for i in range(args.count)]
+    scenarios = [
+        random_scenario(rng, f"random_{args.seed}_{i}") for i in range(args.count)
+    ]
     save_scenarios(scenarios, args.out)
     print(f"Wrote {len(scenarios)} scenarios to {args.out}")
 
