@@ -3,31 +3,13 @@ Adapted from https://github.com/eleurent/rl-agents/blob/master/rl_agents/agents/
 """
 
 import logging
-import numpy as np
 from collections.abc import Sequence
-from enum import IntEnum
 
-from config import LANES, LANE_WIDTH, TARGET_SPEEDS
+import numpy as np
+from common import ACTION_EFFECTS, LANE_WIDTH, LANES, TARGET_SPEEDS, Action
 
 logger = logging.getLogger(__name__)
 
-
-class Action(IntEnum):
-    LANE_LEFT = 0
-    IDLE = 1
-    LANE_RIGHT = 2
-    FASTER = 3
-    SLOWER = 4
-
-
-# action -> (speed index change (vx), lane change (vy))
-ACTION_EFFECTS = {
-    Action.LANE_LEFT: (0, -1),
-    Action.LANE_RIGHT: (0, 1),
-    Action.FASTER: (1, 0),
-    Action.SLOWER: (-1, 0),
-    Action.IDLE: (0, 0),
-}
 
 LANE_CHANGE_TIME = 1.0  # seconds to move one lane (one step)
 SUBSTEPS = 5

@@ -1,4 +1,5 @@
 """Sensor model and information sharing for the platoon"""
+
 import numpy as np
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.objects import RoadObject
@@ -7,8 +8,8 @@ from shapely.geometry import LineString, Polygon
 SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 # noise std dev of [x, y, vx, vy] at SENSOR_RANGE; shrinks linearly as the object gets closer
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
-MIN_NOISE_SCALE = 0.1 # scale noise down as the object gets closer
-REAR_CUTOFF = 10.0 # the planner ignores anything further behind than this
+MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
+REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
 
 # index of the object in road.vehicles + road.objects -> (state [x, y, vx, vy], noise std dev of each state component)
 Detections = dict[int, tuple[np.ndarray, np.ndarray]]
@@ -18,7 +19,9 @@ def true_state(body: RoadObject) -> np.ndarray:
     return np.array([*body.position, *body.velocity], dtype=float)
 
 
-def is_occluded(observer: RoadObject, target: RoadObject, bodies: list[RoadObject]) -> bool:
+def is_occluded(
+    observer: RoadObject, target: RoadObject, bodies: list[RoadObject]
+) -> bool:
     """True if another body blocks the line of sight to the target's center"""
 
     # Line between the observer and the target
@@ -71,16 +74,16 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
         if not seen:
             continue
         states, sigmas = zip(*seen)
-        
-        # TODO: We could consider using a more sophisticated fusion method that 
+
+        # TODO: We could consider using a more sophisticated fusion method that
         # trusts precise detections more
         fused[index] = (
-            np.mean(states, axis=0), 
+            np.mean(states, axis=0),
             np.sqrt(np.sum(np.square(sigmas), axis=0)) / len(sigmas),
         )
-    
+
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
-    # interesting phenomenon to study in the report. We could also still model 
+    # interesting phenomenon to study in the report. We could also still model
     # uncertainty in the agent's by combining them with the detections from other agents.
     for agent in env.controlled_vehicles:
         fused[bodies.index(agent)] = (true_state(agent), np.zeros(4))
@@ -91,16 +94,20 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
     ]
 
 
-def to_observation(agent: RoadObject, detections: Detections) -> tuple[np.ndarray, np.ndarray]:
+def to_observation(
+    agent: RoadObject, detections: Detections
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Planner input: rows of [presence, x, y, vx, vy] with the agent itself (exact) in row 0,
     and the noise std dev of every other row. Objects behind the agent are left out.
     """
 
     # Filter out objects that are behind the agent by greater than the rear cutoff
-    filtered = [d for d in detections.values() if d[0][0] > agent.position[0] - REAR_CUTOFF]
+    filtered = [
+        d for d in detections.values() if d[0][0] > agent.position[0] - REAR_CUTOFF
+    ]
 
-    # Create the observation, which includes the agent's own state and the 
+    # Create the observation, which includes the agent's own state and the
     # states of the filtered objects
     states = [true_state(agent)] + [state for state, _ in filtered]
     sigmas = [sigma for _, sigma in filtered]

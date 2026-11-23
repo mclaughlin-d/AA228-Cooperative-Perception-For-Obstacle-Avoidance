@@ -1,25 +1,30 @@
 import argparse
+import copy
 import logging
 import math
 import random
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
 import gymnasium as gym
-import highway_env
 import numpy as np
-from config import LANE_WIDTH, LANES, TARGET_SPEEDS
+from common import (
+    LANE_WIDTH,
+    LANES,
+    TARGET_SPEEDS,
+    AgentMetrics,
+    add_action_to_metric,
+    print_metric,
+)
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.road.road import Road
-from highway_env.vehicle.behavior import IDMVehicle
 from highway_env.vehicle.kinematics import Vehicle
 from highway_env.vehicle.objects import Obstacle
 from matplotlib import pyplot as plt
 from obstacle import AnimalObstacle, StopAndGoObstacle
 from perception import sense, share, to_observation
 from scenario import START_SPEED, Scenario, blockage_scenario
-from solver import POMCP, Action, idle_biased_policy, uniform_policy
+from solver import POMCP, Action, idle_biased_policy
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +45,8 @@ MAX_TIMESTEPS_STUCK = 20
 
 MAX_ANIMAL_X_VEL = 5
 MAX_ANIMAL_Y_VEL = 5
+
+episode_metrics = []
 
 
 # NOTE: I generated this function with Claude
@@ -303,6 +310,12 @@ def run_simulation(
         (v.position[0], 0) for v in base_env.controlled_vehicles
     ]
 
+    # Track metrics for each agent
+    metrics: list[AgentMetrics] = [AgentMetrics() for _ in base_env.controlled_vehicles]
+    speed_sums: list[float] = [0.0 for _ in base_env.controlled_vehicles]
+    max_speeds: list[float] = [0.0 for _ in base_env.controlled_vehicles]
+    start_x: list[float] = [v.position[0] for v in base_env.controlled_vehicles]
+
     planner = POMCP(
         env=env,
         rollout_policy=idle_biased_policy,
@@ -355,6 +368,15 @@ def run_simulation(
         result.crashed = [bool(v.crashed) for v in agents]
         result.reached_goal = [bool(v.position[0] >= goal_x) for v in agents]
 
+        for i, v in enumerate(base_env.controlled_vehicles):
+            add_action_to_metric(metrics[i], actions[i])
+            metrics[i].timesteps_driving += 1
+            metrics[i].crashed = result.crashed[i]
+            metrics[i].reached_goal = result.reached_goal[i]
+            metrics[i].distance = v.position[0] = start_x[i]
+            speed_sums[i] += v.speed
+            max_speeds[i] = max(max_speeds[i], v.speed)
+
         # TODO: terminate when any vehicles crash, or just the lead one?
         if (
             any(v.crashed for v in base_env.controlled_vehicles)
@@ -366,6 +388,11 @@ def run_simulation(
 
         timestep += 1
 
+    for i, v in enumerate(base_env.controlled_vehicles):
+        metrics[i].max_speed = max_speeds[i]
+        metrics[i].mean_speed = speed_sums[i] / metrics[i].timesteps_driving
+
+    episode_metrics.append(copy.deepcopy(metrics))
     return result
 
 
@@ -405,6 +432,11 @@ def main() -> None:
         action="store_true",
         help="Agents share their detections with each other",
     )
+    parser.add_argument(
+        "--print_metrics",
+        action="store_true",
+        help="Print metrics for each agent in the simulation",
+    )
 
     args = parser.parse_args()
     scenario = blockage_scenario() if args.blockage else None
@@ -415,7 +447,21 @@ def main() -> None:
 
     for episode in range(NUM_EPISODES):
         print(f"Starting {episode=}, sim seed={seed + episode}")
-        run_simulation(env, seed + episode, scenario, share_information=args.share)
+        run_simulation(
+            env,
+            seed + episode,
+            scenario,
+            share_information=args.share,
+        )
+
+    if args.print_metrics is True:
+        for i, metrics in enumerate(episode_metrics):
+            print()
+            print()
+            print(f"EPISODE {i} metrics:")
+            for i, metric in enumerate(metrics):
+                print()
+                print_metric(metric, i)
 
     env.close()
 
