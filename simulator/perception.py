@@ -57,6 +57,7 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
 
             # Noise model: Scale the noise linearly with distance
             sigma = NOISE_AT_MAX_RANGE * max(distance / SENSOR_RANGE, MIN_NOISE_SCALE)
+            # TODO: investigate "This assumes that an object's index remains consistent across sensing, sharing, and planning."
             detections[index] = (true_state(body) + rng.normal(0.0, sigma), sigma)
         all_detections.append(detections)
     return all_detections
@@ -66,19 +67,25 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
     """
     Every agent receives the platoon's pooled detections. An object seen by multiple agents
     is averaged, and each agent reports its own state exactly.
+
+    Uses inverse-variance weighting to trust more precise decisions more than less precise ones
     """
     bodies = env.road.vehicles + env.road.objects
-    fused: Detections = {}
+
     for index in range(len(bodies)):
         seen = [d[index] for d in all_detections if index in d]
         if not seen:
             continue
         states, sigmas = zip(*seen)
 
+        weights = 1 / np.squares(sigmas)
+        weight_denom = np.sum([1 / (sigma**2) for sigma in sigmas])
+        weighted_value = np.sum(np.asarray(states) * weights, axis=0) / weight_denom
+
         # TODO: We could consider using a more sophisticated fusion method that
         # trusts precise detections more
         fused[index] = (
-            np.mean(states, axis=0),
+            weighted_value,
             np.sqrt(np.sum(np.square(sigmas), axis=0)) / len(sigmas),
         )
 
@@ -103,6 +110,8 @@ def to_observation(
     """
 
     # Filter out objects that are behind the agent by greater than the rear cutoff
+    # TODO: make rear cutoff proportional to actual agent coordinate frame
+    # if agent is at an angle, may not detect correctly
     filtered = [
         d for d in detections.values() if d[0][0] > agent.position[0] - REAR_CUTOFF
     ]
