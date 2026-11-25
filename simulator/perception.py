@@ -86,7 +86,7 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
         # trusts precise detections more
         fused[index] = (
             weighted_value,
-            np.sqrt(np.sum(np.square(sigmas), axis=0)) / len(sigmas),
+            np.sqrt(1.0 / weight_denom),
         )
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
