@@ -20,7 +20,10 @@ def true_state(body: RoadObject) -> np.ndarray:
 
 
 def is_occluded(
-    observer: RoadObject, target: RoadObject, bodies: list[RoadObject]
+    observer: RoadObject,
+    target: RoadObject,
+    bodies: list[RoadObject],
+    polygons: list[Polygon],
 ) -> bool:
     """True if another body blocks the line of sight to the target's center"""
 
@@ -30,8 +33,8 @@ def is_occluded(
     # Check if the line of sight intersects any other body's polygon
     # If yes, the target is occluded
     return any(
-        line_of_sight.intersects(Polygon(b.polygon()))
-        for b in bodies
+        line_of_sight.intersects(polygons[idx])
+        for idx, b in enumerate(bodies)
         if b is not observer and b is not target
     )
 
@@ -40,6 +43,9 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
     """Given the environment, returns the full list of detections, for all agents."""
     bodies = env.road.vehicles + env.road.objects
     all_detections = []
+
+    body_polygons: list[Polygon] = [Polygon(b.polygon()) for b in bodies]
+
     for agent in env.controlled_vehicles:
         detections: Detections = {}
         for index, body in enumerate(bodies):
@@ -52,12 +58,13 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
             distance = float(np.linalg.norm(body.position - agent.position))
 
             # Skip objects that are too far away to be detected or occluded
-            if distance > SENSOR_RANGE or is_occluded(agent, body, bodies):
+            if distance > SENSOR_RANGE or is_occluded(
+                agent, body, bodies, body_polygons
+            ):
                 continue
 
             # Noise model: Scale the noise linearly with distance
             sigma = NOISE_AT_MAX_RANGE * max(distance / SENSOR_RANGE, MIN_NOISE_SCALE)
-            # TODO: investigate "This assumes that an object's index remains consistent across sensing, sharing, and planning."
             detections[index] = (true_state(body) + rng.normal(0.0, sigma), sigma)
         all_detections.append(detections)
     return all_detections
@@ -82,8 +89,6 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
         weight_denom = np.sum([1 / (sigma**2) for sigma in sigmas])
         weighted_value = np.sum(np.asarray(states) * weights, axis=0) / weight_denom
 
-        # TODO: We could consider using a more sophisticated fusion method that
-        # trusts precise detections more
         fused[index] = (
             weighted_value,
             np.sqrt(1.0 / weight_denom),
