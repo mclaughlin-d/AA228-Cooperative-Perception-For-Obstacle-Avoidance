@@ -25,6 +25,8 @@ from obstacle import AnimalObstacle, StopAndGoObstacle
 from perception import sense, share, to_observation
 from scenario import START_SPEED, Scenario, blockage_scenario
 from solver import POMCP, Action, idle_biased_policy
+from collections import deque
+
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,9 @@ MAX_ANIMAL_X_VEL = 5
 MAX_ANIMAL_Y_VEL = 5
 
 episode_metrics = []
+
+# Dictionary of vehicle ID (index in list of controlled vehicles) to queues of packets
+packet_queues: dict[int, deque] = {}
 
 
 # NOTE: I generated this function with Claude
@@ -290,6 +295,7 @@ def run_simulation(
     scenario: Scenario | None = None,
     share_information: bool = False,
 ) -> EpisodeResult:
+    global packet_queues
     observations, info = env.reset(seed=seed)
     base_env = cast(AbstractEnv, env.unwrapped)
     rng = np.random.default_rng(seed)
@@ -303,6 +309,8 @@ def run_simulation(
         max_steps = SCENARIO_TIME_LIMIT
     simulation_terminated = False
     timestep = 0
+
+    packet_queues = {idx: deque() for idx in range(len(base_env.controlled_vehicles))}
 
     # Track whether any vehicles are stuck, and if so, end the simulation
     # each list item is the last x position, and the number of steps since update

@@ -40,6 +40,14 @@ def blockage_scenario(distance: float = 150.0) -> Scenario:
     return Scenario(name="blockage", static_obstacles=[(distance, 1), (distance, 2)])
 
 
+###
+# TODO: add global pool of meassages
+# command line arg for average message latency
+# modify latency by distance from each agent?
+# and add timesteps
+###
+
+
 def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
     static_obstacles = []
     distance = rng.uniform(100.0, 150.0)

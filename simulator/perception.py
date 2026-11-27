@@ -1,6 +1,7 @@
 """Sensor model and information sharing for the platoon"""
 
 import numpy as np
+from common import Detection
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.objects import RoadObject
 from shapely.geometry import LineString, Polygon
@@ -10,9 +11,6 @@ SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
-
-# index of the object in road.vehicles + road.objects -> (state [x, y, vx, vy], noise std dev of each state component)
-Detections = dict[int, tuple[np.ndarray, np.ndarray]]
 
 
 def true_state(body: RoadObject) -> np.ndarray:
@@ -36,12 +34,14 @@ def is_occluded(
     )
 
 
-def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
+def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
     """Given the environment, returns the full list of detections, for all agents."""
     bodies = env.road.vehicles + env.road.objects
     all_detections = []
-    for agent in env.controlled_vehicles:
-        detections: Detections = {}
+    for id, agent in enumerate(env.controlled_vehicles):
+        object_ids = []
+        obs_states = []
+        obs_variances = []
         for index, body in enumerate(bodies):
             if body is agent:
                 # We skip the agent's own detection of itself, this function is
@@ -57,23 +57,33 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
 
             # Noise model: Scale the noise linearly with distance
             sigma = NOISE_AT_MAX_RANGE * max(distance / SENSOR_RANGE, MIN_NOISE_SCALE)
-            detections[index] = (true_state(body) + rng.normal(0.0, sigma), sigma)
-        all_detections.append(detections)
+            object_ids.append(index)
+            obs_states.append(true_state(body) + rng.normal(0.0, sigma))
+            obs_variances.append(sigma)
+        all_detections.append(
+            Detection(
+                vehicle_id=id,
+                object_ids=object_ids,
+                obs_states=np.array(obs_states),
+                obs_variances=np.array(obs_variances),
+                timestamp=0,  # TODO
+            )
+        )
     return all_detections
 
 
-def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections]:
+def share(env: AbstractEnv, all_detections: list[Detection]) -> list[Detection]:
     """
     Every agent receives the platoon's pooled detections. An object seen by multiple agents
     is averaged, and each agent reports its own state exactly.
     """
     bodies = env.road.vehicles + env.road.objects
-    fused: Detections = {}
+    fused: Detection = {}
     for index in range(len(bodies)):
-        seen = [d[index] for d in all_detections if index in d]
-        if not seen:
+        states = [d.obs_states[index] for d in all_detections if index in d]
+        sigmas = [d.obs_variances[index] for d in all_detections if index in d]
+        if not states or not sigmas:
             continue
-        states, sigmas = zip(*seen)
 
         # TODO: We could consider using a more sophisticated fusion method that
         # trusts precise detections more
@@ -89,13 +99,21 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
         fused[bodies.index(agent)] = (true_state(agent), np.zeros(4))
 
     return [
-        {index: d for index, d in fused.items() if index != bodies.index(agent)}
-        for agent in env.controlled_vehicles
+        Detection(
+            vehicle_id=id,
+            object_ids=[index],  # TODO: verify correctness
+            obs_states=d[0],
+            obs_variances=d[1],
+            timestamp=0,  # TODO
+        )
+        for index, d in fused.items()
+        if index != bodies.index(agent)
+        for id, agent in enumerate(env.controlled_vehicles)
     ]
 
 
 def to_observation(
-    agent: RoadObject, detections: Detections
+    agent: RoadObject, detection: Detection
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Planner input: rows of [presence, x, y, vx, vy] with the agent itself (exact) in row 0,
@@ -103,13 +121,29 @@ def to_observation(
     """
 
     # Filter out objects that are behind the agent by greater than the rear cutoff
-    filtered = [
-        d for d in detections.values() if d[0][0] > agent.position[0] - REAR_CUTOFF
-    ]
+    filtered_detection = Detection(
+        vehicle_id=detection.vehicle_id,
+        object_ids=detection.object_ids,
+        obs_states=np.array(
+            [
+                obs
+                for obs in detection.obs_states
+                if obs[0] > agent.position[0] - REAR_CUTOFF
+            ]
+        ),
+        obs_variances=np.array(
+            [
+                var
+                for idx, var in enumerate(detection.obs_variances)
+                if detection.obs_states[idx][0] > agent.position[0] - REAR_CUTOFF
+            ]
+        ),
+        timestamp=detection.timestamp,
+    )
 
     # Create the observation, which includes the agent's own state and the
     # states of the filtered objects
-    states = [true_state(agent)] + [state for state, _ in filtered]
-    sigmas = [sigma for _, sigma in filtered]
+    states = [true_state(agent)] + [obs for obs in filtered_detection.obs_states]
+    sigmas = [var for var in filtered_detection.obs_variances]
     observation = np.column_stack([np.ones(len(states)), np.array(states)])
     return observation, np.array(sigmas).reshape(-1, 4)

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import IntEnum
+import numpy as np
 
 LANES = 3
 LANE_WIDTH = 4.0  # meters; highway-env StraightLane.DEFAULT_WIDTH
@@ -14,6 +15,15 @@ class Action(IntEnum):
     LANE_RIGHT = 2
     FASTER = 3
     SLOWER = 4
+
+
+@dataclass
+class Detection:
+    vehicle_id: int
+    object_ids: list[int]
+    obs_states: np.ndarray
+    obs_variances: np.ndarray
+    timestamp: int
 
 
 # action -> (speed index change (vx), lane change (vy))
