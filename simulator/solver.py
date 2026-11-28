@@ -6,7 +6,9 @@ import logging
 from collections.abc import Sequence
 
 import numpy as np
+from belief import FactoredBelief
 from common import ACTION_EFFECTS, LANE_WIDTH, LANES, TARGET_SPEEDS, Action
+from perception import REAR_CUTOFF
 
 logger = logging.getLogger(__name__)
 
@@ -18,13 +20,6 @@ CRASH_DY = 2.0
 LOOKAHEAD_X = 30.0
 
 CRASH_REWARD = -20
-
-
-def observation_to_particle(obs: np.ndarray, noise, rng: np.random.Generator):
-    ego = obs[0, 1:5].astype(float).copy()  # this vehicle: x, y, vx, vy
-    others = obs[1:][obs[1:, 0] > 0.5][:, 1:5].astype(float)  # rows with presence > 0.5
-    others = others + rng.normal(0.0, noise, size=others.shape)
-    return ego, others
 
 
 def uniform_policy(state, observation):
@@ -117,15 +112,19 @@ class POMCP:
                 break
         return total_reward
 
-    def plan(self, observation, observation_noise) -> Action:
+    def plan(self, ego: np.ndarray, belief: FactoredBelief) -> Action:
+        """
+        ego: this vehicle's own [x, y, vx, vy], known exactly
+        belief: this vehicle's belief about every other object
+        """
         self.reset()
         for i in range(self.config["episodes"]):
             if (i + 1) % 10 == 0:
                 logger.debug("{} / {}".format(i + 1, self.config["episodes"]))
-            particle = observation_to_particle(
-                observation, observation_noise, self.np_random
-            )
-            self.run(particle, None)
+            # Each episode starts from one draw of the world (history MCTS: s ~ b)
+            others = belief.sample(self.np_random)
+            others = others[others[:, 0] > ego[0] - REAR_CUTOFF]
+            self.run((ego.copy(), others), None)
         return self.root.selection_rule()
 
     def step(self, state, action: Action):

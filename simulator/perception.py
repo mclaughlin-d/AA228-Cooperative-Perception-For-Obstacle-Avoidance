@@ -92,24 +92,3 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
         {index: d for index, d in fused.items() if index != bodies.index(agent)}
         for agent in env.controlled_vehicles
     ]
-
-
-def to_observation(
-    agent: RoadObject, detections: Detections
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Planner input: rows of [presence, x, y, vx, vy] with the agent itself (exact) in row 0,
-    and the noise std dev of every other row. Objects behind the agent are left out.
-    """
-
-    # Filter out objects that are behind the agent by greater than the rear cutoff
-    filtered = [
-        d for d in detections.values() if d[0][0] > agent.position[0] - REAR_CUTOFF
-    ]
-
-    # Create the observation, which includes the agent's own state and the
-    # states of the filtered objects
-    states = [true_state(agent)] + [state for state, _ in filtered]
-    sigmas = [sigma for _, sigma in filtered]
-    observation = np.column_stack([np.ones(len(states)), np.array(states)])
-    return observation, np.array(sigmas).reshape(-1, 4)

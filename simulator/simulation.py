@@ -20,9 +20,9 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.road.road import Road
 from highway_env.vehicle.kinematics import Vehicle
 from highway_env.vehicle.objects import Obstacle
-from matplotlib import pyplot as plt
 from obstacle import AnimalObstacle, StopAndGoObstacle
-from perception import sense, share, to_observation
+from belief import FactoredBelief, ObstacleFilter
+from perception import sense, share, true_state
 from scenario import START_SPEED, Scenario, blockage_scenario
 from solver import POMCP, Action, idle_biased_policy
 
@@ -323,6 +323,12 @@ def run_simulation(
     )
 
     agents = base_env.controlled_vehicles
+
+    # One belief per agent, kept across timesteps. Its own rng, so the world
+    # (sensor noise, spawning) is identical with and without sharing.
+    belief_rng = np.random.default_rng(seed + 1)
+    beliefs = [FactoredBelief(ObstacleFilter, belief_rng) for _ in agents]
+
     result = EpisodeResult(
         crashed=[False] * len(agents), reached_goal=[False] * len(agents)
     )
@@ -338,10 +344,13 @@ def run_simulation(
         detections = sense(base_env, rng)
         if share_information:
             detections = share(base_env, detections)
-        noisy_obs = [to_observation(v, d) for v, d in zip(agents, detections)]
+        road = cast(Road, base_env.road)
+        truth = {i: true_state(b) for i, b in enumerate(road.vehicles + road.objects)}
+        for i, (belief, d) in enumerate(zip(beliefs, detections)):
+            belief.update(d, planner.dt)
+            belief.log_state(f"t={timestep} car{i}", truth, d)
         actions = tuple(
-            planner.plan(*noisy_obs[i])
-            for i in range(len(base_env.controlled_vehicles))
+            planner.plan(true_state(v), belief) for v, belief in zip(agents, beliefs)
         )
 
         for i, v in enumerate(base_env.controlled_vehicles):
@@ -373,7 +382,7 @@ def run_simulation(
             metrics[i].timesteps_driving += 1
             metrics[i].crashed = result.crashed[i]
             metrics[i].reached_goal = result.reached_goal[i]
-            metrics[i].distance = v.position[0] = start_x[i]
+            metrics[i].distance = v.position[0] - start_x[i]
             speed_sums[i] += v.speed
             max_speeds[i] = max(max_speeds[i], v.speed)
 
