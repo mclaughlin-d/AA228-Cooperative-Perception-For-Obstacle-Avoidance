@@ -183,7 +183,7 @@ class FactoredBelief:
         """
         Debug: compare every track to the true state (which only the simulator knows).
 
-        truth: body index -> true [x, y, vx, vy]
+        truth: body_id -> true [x, y, vx, vy]
         detections: this timestep's detections, to compare the belief against a raw reading
         Per track: position error of the belief mean vs. the raw detection, the belief's
         position std, and whether the error is within 2 std (calibration).

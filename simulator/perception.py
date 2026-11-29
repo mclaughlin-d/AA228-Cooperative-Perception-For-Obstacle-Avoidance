@@ -1,5 +1,7 @@
 """Sensor model and information sharing for the platoon"""
 
+import itertools
+
 import numpy as np
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.objects import RoadObject
@@ -14,14 +16,28 @@ REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
 # detections with
 MIN_SIGMA = np.array([0.1, 0.1, 0.5, 0.5])
 
-# index of the object in road.vehicles + road.objects -> (state [x, y, vx, vy], noise std dev of each state component)
+# body_id of the object -> (state [x, y, vx, vy], noise std dev of each state component)
 Detections = dict[int, tuple[np.ndarray, np.ndarray]]
+
+_next_body_id = itertools.count()
+
+
+def body_id(body: RoadObject) -> int:
+    """
+    Stable id of a body, assigned on first use and never reused.
+
+    Use this, not the body's position in road.vehicles + road.objects: that position
+    shifts whenever obstacles are added or removed.
+    """
+    if not hasattr(body, "_body_id"):
+        body._body_id = next(_next_body_id)
+    return body._body_id
 
 
 class GaussianObservation:
     """
-    The Gaussian noise model, in one place. A detection is the true state plus Gaussian
-    noise whose std dev sigma grows linearly with distance.
+    Gaussian noise model: a detection is the true state plus Gaussian noise whose
+    std dev sigma grows linearly with distance.
 
     Sensor side (how the world produces detections): observe, fuse.
     Belief side (how the agent scores detections): log_likelihood, draw.
@@ -35,9 +51,9 @@ class GaussianObservation:
     ) -> None:
         """
         noise_at_max_range, min_noise_scale: the sensor's noise (see module constants)
-        min_sigma: belief side only. The belief trusts a detection at most this much:
-            agents' own states come with sigma 0, and velocity's tiny sigma would
-            otherwise collapse the particles
+        min_sigma: belief side only; floor on sigma when scoring detections. Handles
+            agents' exact states (sigma 0) and keeps velocity's tiny sigma from
+            collapsing the particles.
         """
         self.noise_at_max_range = noise_at_max_range
         self.min_noise_scale = min_noise_scale
@@ -46,7 +62,7 @@ class GaussianObservation:
     def observe(
         self, state: np.ndarray, distance: float, rng: np.random.Generator
     ) -> tuple[np.ndarray, np.ndarray]:
-        """A noisy detection (z, sigma) of a body with true state at this distance"""
+        """Noisy detection (z, sigma) of a body with this true state and distance"""
         sigma = self.noise_at_max_range * max(
             distance / SENSOR_RANGE, self.min_noise_scale
         )
@@ -56,9 +72,10 @@ class GaussianObservation:
         self, detections: list[tuple[np.ndarray, np.ndarray]]
     ) -> tuple[np.ndarray, np.ndarray]:
         """
-        Combine detections of one body into one (z, sigma) by inverse-variance weighting,
-        so precise detections count more. Per component of [x, y, vx, vy]:
-            z = sum_i(z_i / sigma_i^2) / sum_i(1 / sigma_i^2),  sigma = sum_i(1 / sigma_i^2)^(-1/2)
+        Fuse several detections of one body into one (z, sigma) by inverse-variance
+        weighting, so precise detections count more. Per component of [x, y, vx, vy],
+        with w_i = 1 / sigma_i^2:
+            z = sum_i(w_i z_i) / sum_i(w_i),   sigma = sum_i(w_i)^(-1/2)
         """
         states, sigmas = (np.array(a) for a in zip(*detections))
         w = 1.0 / sigmas**2
@@ -67,14 +84,14 @@ class GaussianObservation:
     def log_likelihood(
         self, particles: np.ndarray, z: np.ndarray, sigma: np.ndarray
     ) -> np.ndarray:
-        """(n,) log O(z | particle) for each of the (n, 4) particles, up to a constant"""
+        """(n,) log O(z | particle) for each of the (n, 4) particles, plus a constant"""
         sigma = np.maximum(sigma, self.min_sigma)
         return -0.5 * np.sum(((particles - z) / sigma) ** 2, axis=1)
 
     def draw(
         self, z: np.ndarray, sigma: np.ndarray, n: int, rng: np.random.Generator
     ) -> np.ndarray:
-        """(n, 4) states drawn around detection z"""
+        """(n, 4) states drawn around detection z (initial and injected particles)"""
         sigma = np.maximum(sigma, self.min_sigma)
         return z + rng.normal(0.0, sigma, size=(n, 4))
 
@@ -114,7 +131,7 @@ def sense(
 
     for agent in env.controlled_vehicles:
         detections: Detections = {}
-        for index, body in enumerate(bodies):
+        for body in bodies:
             if body is agent:
                 # We skip the agent's own detection of itself, this function is
                 # for sensing the environment.
@@ -129,7 +146,7 @@ def sense(
             ):
                 continue
 
-            detections[index] = sensor.observe(true_state(body), distance, rng)
+            detections[body_id(body)] = sensor.observe(true_state(body), distance, rng)
         all_detections.append(detections)
     return all_detections
 
@@ -139,23 +156,32 @@ def share(
 ) -> list[Detections]:
     """
     Every agent receives the platoon's pooled detections. An object seen by multiple agents
-    is fused (sensor.fuse), and each agent reports its own state exactly.
+    is averaged, and each agent reports its own state exactly.
+
+    Uses inverse-variance weighting to trust more precise decisions more than less precise ones.
+
+    Formula:
+        y' = sum_i(x_i / v_i**2 ) / sum_j(1 / v_j**2)
+
+    Each element in the observation (x posn, y posn, x vel, y vel) is weighted across all observations
+    of a given body.
     """
     bodies = env.road.vehicles + env.road.objects
     fused: Detections = {}
 
-    for index in range(len(bodies)):
-        seen = [d[index] for d in all_detections if index in d]
+    for body in bodies:
+        i = body_id(body)
+        seen = [d[i] for d in all_detections if i in d]
         if seen:
-            fused[index] = sensor.fuse(seen)
+            fused[i] = sensor.fuse(seen)
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
     # interesting phenomenon to study in the report. We could also still model
     # uncertainty in the agent's by combining them with the detections from other agents.
     for agent in env.controlled_vehicles:
-        fused[bodies.index(agent)] = (true_state(agent), np.zeros(4))
+        fused[body_id(agent)] = (true_state(agent), np.zeros(4))
 
     return [
-        {index: d for index, d in fused.items() if index != bodies.index(agent)}
+        {i: d for i, d in fused.items() if i != body_id(agent)}
         for agent in env.controlled_vehicles
     ]

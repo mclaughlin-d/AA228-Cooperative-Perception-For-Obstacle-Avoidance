@@ -23,7 +23,7 @@ from highway_env.vehicle.objects import Obstacle
 from obstacle import AnimalObstacle, StopAndGoObstacle
 from belief import FactoredBelief
 from motion import ConstantVelocityMotion
-from perception import GaussianObservation, sense, share, true_state
+from perception import GaussianObservation, body_id, sense, share, true_state
 from scenario import START_SPEED, Scenario, blockage_scenario
 from solver import POMCP, Action, idle_biased_policy
 
@@ -351,7 +351,7 @@ def run_simulation(
         if share_information:
             detections = share(base_env, sensor, detections)
         road = cast(Road, base_env.road)
-        truth = {i: true_state(b) for i, b in enumerate(road.vehicles + road.objects)}
+        truth = {body_id(b): true_state(b) for b in road.vehicles + road.objects}
         for i, (belief, d) in enumerate(zip(beliefs, detections)):
             belief.update(d, planner.dt)
             belief.log_state(f"t={timestep} car{i}", truth, d)
