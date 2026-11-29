@@ -40,7 +40,10 @@ def true_state(body: RoadObject) -> np.ndarray:
 
 
 def is_occluded(
-    observer: RoadObject, target: RoadObject, bodies: list[RoadObject]
+    observer: RoadObject,
+    target: RoadObject,
+    bodies: list[RoadObject],
+    polygons: list[Polygon],
 ) -> bool:
     """True if another body blocks the line of sight to the target's center"""
 
@@ -50,8 +53,8 @@ def is_occluded(
     # Check if the line of sight intersects any other body's polygon
     # If yes, the target is occluded
     return any(
-        line_of_sight.intersects(Polygon(b.polygon()))
-        for b in bodies
+        line_of_sight.intersects(polygons[idx])
+        for idx, b in enumerate(bodies)
         if b is not observer and b is not target
     )
 
@@ -60,11 +63,14 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
     """Given the environment, returns the full list of detections, for all agents."""
     bodies = env.road.vehicles + env.road.objects
     all_detections = []
-    for id, agent in enumerate(env.controlled_vehicles):
+
+    body_polygons: list[Polygon] = [Polygon(b.polygon()) for b in bodies]
+
+    for vehicle_id, agent in enumerate(env.controlled_vehicles):
         object_ids = []
         obs_states = []
         obs_variances = []
-        for body in bodies:
+        for index, body in enumerate(bodies):
             if body is agent:
                 # We skip the agent's own detection of itself, this function is
                 # for sensing the environment.
@@ -74,17 +80,20 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
             distance = float(np.linalg.norm(body.position - agent.position))
 
             # Skip objects that are too far away to be detected or occluded
-            if distance > SENSOR_RANGE or is_occluded(agent, body, bodies):
+            if distance > SENSOR_RANGE or is_occluded(
+                agent, body, bodies, body_polygons
+            ):
                 continue
 
             # Noise model: Scale the noise linearly with distance
             sigma = NOISE_AT_MAX_RANGE * max(distance / SENSOR_RANGE, MIN_NOISE_SCALE)
+
             object_ids.append(body_uid(body))
             obs_states.append(true_state(body) + rng.normal(0.0, sigma))
             obs_variances.append(sigma)
         all_detections.append(
             Detection(
-                vehicle_id=id,
+                vehicle_id=vehicle_id,
                 object_ids=object_ids,
                 obs_states=np.array(obs_states),
                 obs_variances=np.array(obs_variances),
@@ -98,11 +107,21 @@ def share(
     env: AbstractEnv, all_detections: list[Detection], timestep: int
 ) -> list[Detection]:
     """
-    Every agent receives the platoon's pooled detections. An object seen by multiple agents
-    is averaged, and each agent reports its own state exactly.
+    Every agent receives the platoon's pooled detections. Delayed reports are first
+    propagated to the current timestep with a constant-velocity model, then an object seen
+    by multiple agents is fused, and each agent reports its own state exactly.
+
+    Uses inverse-variance weighting to trust more precise detections more than less precise ones.
+
+    Formula:
+        y' = sum_i(x_i / v_i**2 ) / sum_j(1 / v_j**2)
+
+    Each element in the observation (x posn, y posn, x vel, y vel) is weighted across all observations
+    of a given body.
     """
     agent_ids = [body_uid(a) for a in env.controlled_vehicles]
-    dt = env.unwrapped.config["policy_frequency"]
+    # seconds per timestep (config stores the frequency in Hz)
+    dt = 1.0 / env.unwrapped.config["policy_frequency"]
 
     # Collect every report of each object, keyed by body_uid.
     # object_ids[k] lines up with row k of obs_states / obs_variances.
@@ -121,11 +140,29 @@ def share(
         states[:, 0] = states[:, 0] + states[:, 2] * (timestep - timestamps) * dt
         states[:, 1] = states[:, 1] + states[:, 3] * (timestep - timestamps) * dt
 
-        # TODO: We could consider using a more sophisticated fusion method that
-        # trusts precise detections more (e.g. inverse-variance weighting)
+        # weight coefficients for all numerator terms
+        w_temp = 1.0 / sigmas**2
+
+        # sum across columns to get weight terms for denominator
+        weights = np.array([np.sum(w_temp, axis=0)])
+
+        # This is used to calculate the numerator of each term
+        weight_coeff_mat = w_temp.T
+
+        # This stores the temp values after being divided by their own variance (numerator terms)
+        # This should be of shape (4, 4)
+        f_temp_a = weight_coeff_mat @ states
+
+        # gets the relevant values from the (4, 4) matrix
+        f_temp = np.diag(f_temp_a)
+
+        # applies the weights and calculates new variances
+        weighted_value = f_temp / weights
+        weighted_variance = weights ** (-1 / 2)
+
         fused[obj_id] = (
-            states.mean(axis=0),
-            np.sqrt(np.sum(np.square(sigmas), axis=0)) / len(rs),
+            weighted_value.squeeze(),  # use squeeze here to pop an extra dimension which sometimes occurs
+            weighted_variance.squeeze(),
         )
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
@@ -134,9 +171,6 @@ def share(
     for agent, idx in zip(env.controlled_vehicles, agent_ids):
         fused[idx] = (true_state(agent), np.zeros(4))
 
-    # TODO: account for delay
-    # update each observed position using the (time - timestamp) * velocity
-    # and update the uncertainty/variance with time as well
     shared = []
     for vehicle_id, own_idx in enumerate(agent_ids):
         ids = [i for i in fused if i != own_idx]
