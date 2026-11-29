@@ -21,6 +21,7 @@ class DelayType(IntEnum):
     NONE = 0
     UNIFORM = 1
     RANDOM = 2
+    DISTANCE = 3
 
 
 @dataclass
@@ -89,3 +90,15 @@ def print_metric(metric: AgentMetrics, idx: int):
     print(f"\tidle: {metric.num_idle}")
     print(f"\tfaster: {metric.num_faster}")
     print(f"\tslower: {metric.num_slower}")
+
+
+def convert_to_delaytype(delay_type_str: str) -> DelayType:
+    if delay_type_str == "uniform":
+        return DelayType.UNIFORM
+    if delay_type_str == "random":
+        return DelayType.RANDOM
+    if delay_type_str == "distance":
+        return DelayType.DISTANCE
+
+    # incorrect strings default to 'none'
+    return DelayType.NONE

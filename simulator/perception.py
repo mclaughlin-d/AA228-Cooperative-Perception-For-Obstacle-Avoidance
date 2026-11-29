@@ -1,5 +1,7 @@
 """Sensor model and information sharing for the platoon"""
 
+import itertools
+
 import numpy as np
 from common import Detection
 from highway_env.envs.common.abstract import AbstractEnv
@@ -11,6 +13,26 @@ SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
+
+
+_next_uid = itertools.count()
+
+
+def body_uid(body: RoadObject) -> int:
+    """
+    Stable ID for a road body, assigned the first time it is seen. Unlike the body's
+    index in env.road.vehicles + env.road.objects, it doesn't change when other bodies
+    are spawned or removed, so detections from different timesteps (e.g. delayed
+    packets) still refer to the same body. IDs are never reused, including across
+    episodes.
+
+    NOTE: this function was generated with LLMs
+    """
+    uid = getattr(body, "uid", None)
+    if uid is None:
+        uid = next(_next_uid)
+        body.uid = uid
+    return uid
 
 
 def true_state(body: RoadObject) -> np.ndarray:
@@ -42,7 +64,7 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
         object_ids = []
         obs_states = []
         obs_variances = []
-        for index, body in enumerate(bodies):
+        for body in bodies:
             if body is agent:
                 # We skip the agent's own detection of itself, this function is
                 # for sensing the environment.
@@ -57,7 +79,7 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
 
             # Noise model: Scale the noise linearly with distance
             sigma = NOISE_AT_MAX_RANGE * max(distance / SENSOR_RANGE, MIN_NOISE_SCALE)
-            object_ids.append(index)
+            object_ids.append(body_uid(body))
             obs_states.append(true_state(body) + rng.normal(0.0, sigma))
             obs_variances.append(sigma)
         all_detections.append(
@@ -72,25 +94,33 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
     return all_detections
 
 
-def share(env: AbstractEnv, all_detections: list[Detection]) -> list[Detection]:
+def share(
+    env: AbstractEnv, all_detections: list[Detection], timestep: int
+) -> list[Detection]:
     """
     Every agent receives the platoon's pooled detections. An object seen by multiple agents
     is averaged, and each agent reports its own state exactly.
     """
-    bodies = env.road.vehicles + env.road.objects
-    agent_ids = [bodies.index(a) for a in env.controlled_vehicles]
+    agent_ids = [body_uid(a) for a in env.controlled_vehicles]
+    dt = env.unwrapped.config["policy_frequency"]
 
-    # Collect every report of each object, keyed by body index.
+    # Collect every report of each object, keyed by body_uid.
     # object_ids[k] lines up with row k of obs_states / obs_variances.
-    reports: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
+    reports: dict[int, list[tuple[np.ndarray, np.ndarray, int]]] = {}
     for d in all_detections:
         for obj_id, state, sigma in zip(d.object_ids, d.obs_states, d.obs_variances):
-            reports.setdefault(obj_id, []).append((state, sigma))
+            reports.setdefault(obj_id, []).append((state, sigma, d.timestamp))
 
     fused: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for obj_id, rs in reports.items():
-        states = np.array([s for s, _ in rs])
-        sigmas = np.array([v for _, v in rs])
+        states = np.array([s for s, _, _ in rs])
+        sigmas = np.array([v for _, v, _ in rs])
+        timestamps = np.array([t for _, _, t in rs])
+
+        # TODO: increase uncertainty for modified states
+        states[:, 0] = states[:, 0] + states[:, 2] * (timestep - timestamps) * dt
+        states[:, 1] = states[:, 1] + states[:, 3] * (timestep - timestamps) * dt
+
         # TODO: We could consider using a more sophisticated fusion method that
         # trusts precise detections more (e.g. inverse-variance weighting)
         fused[obj_id] = (
@@ -104,8 +134,9 @@ def share(env: AbstractEnv, all_detections: list[Detection]) -> list[Detection]:
     for agent, idx in zip(env.controlled_vehicles, agent_ids):
         fused[idx] = (true_state(agent), np.zeros(4))
 
-    # One Detection per agent: everything in the pool except the agent itself
-    # (to_observation adds the agent's own state as row 0)
+    # TODO: account for delay
+    # update each observed position using the (time - timestamp) * velocity
+    # and update the uncertainty/variance with time as well
     shared = []
     for vehicle_id, own_idx in enumerate(agent_ids):
         ids = [i for i in fused if i != own_idx]

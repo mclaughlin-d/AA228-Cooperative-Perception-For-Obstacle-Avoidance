@@ -4,7 +4,7 @@ import logging
 import math
 import random
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import cast
 
 import gymnasium as gym
@@ -15,7 +15,9 @@ from common import (
     TARGET_SPEEDS,
     AgentMetrics,
     DelayType,
+    Detection,
     add_action_to_metric,
+    convert_to_delaytype,
     print_metric,
 )
 from highway_env.envs.common.abstract import AbstractEnv
@@ -47,10 +49,17 @@ MAX_TIMESTEPS_STUCK = 20
 MAX_ANIMAL_X_VEL = 5
 MAX_ANIMAL_Y_VEL = 5
 
+UNIFORM_DELAY_TICKS = 1  # UNIFORM: delay by this many ticks TODO make command-line arg
+MAX_RANDOM_DELAY_TICKS = 3  # RANDOM: delay is drawn from {0, ..., this}
+METERS_PER_DELAY_TICK = 25.0  # DISTANCE: +1 tick of delay per this many metres apart
+
 episode_metrics = []
 
-# Dictionary of vehicle ID (index in list of controlled vehicles) to queues of packets
-packet_queues: dict[int, deque] = {}
+# Receiver vehicle ID (index in list of controlled vehicles) -> queue of
+# (deliver_at timestep, Detection) packets, in send order
+packet_queues: dict[int, deque[tuple[int, Detection]]] = {}
+# Receiver vehicle ID -> sender vehicle ID -> newest Detection received from that sender
+latest_received: dict[int, dict[int, Detection]] = {}
 
 
 # NOTE: I generated this function with Claude
@@ -280,6 +289,90 @@ class EpisodeResult:
     frames: list[np.ndarray] = field(default_factory=list)
 
 
+def reset_comms(num_agents: int) -> None:
+    """Clears every packet queue; call at the start of each episode"""
+    global packet_queues, latest_received
+    packet_queues = {i: deque() for i in range(num_agents)}
+    latest_received = {i: {} for i in range(num_agents)}
+
+
+def sample_delay(
+    delay_type: DelayType,
+    sender: Vehicle,
+    receiver: Vehicle,
+    rng: np.random.Generator,
+) -> int:
+    """Delay, in timesteps, of one packet from sender to receiver"""
+    if delay_type == DelayType.NONE:
+        return 0
+    if delay_type == DelayType.UNIFORM:
+        return UNIFORM_DELAY_TICKS
+    if delay_type == DelayType.RANDOM:
+        return int(rng.integers(0, MAX_RANDOM_DELAY_TICKS + 1))
+    if delay_type == DelayType.DISTANCE:
+        distance = float(np.linalg.norm(sender.position - receiver.position))
+        return math.ceil(distance / METERS_PER_DELAY_TICK)
+    raise ValueError(f"Unknown delay type {delay_type}")
+
+
+def enqueue_observations(
+    detections: list[Detection],
+    timestep: int,
+    delay_type: DelayType,
+    agents: list[Vehicle],
+    rng: np.random.Generator,
+) -> None:
+    """Broadcasts each agent's detections to every other agent, stamped with the send time"""
+    for sender, detection in enumerate(detections):
+        packet = replace(detection, timestamp=timestep)
+        for receiver in range(len(agents)):
+            if receiver == sender:
+                continue
+            # TODO: packet drops would go here, e.g. `if rng.random() < drop_prob: continue`
+            delay = sample_delay(delay_type, agents[sender], agents[receiver], rng)
+            packet_queues[receiver].append((timestep + delay, packet))
+
+
+def dequeue_observations(
+    receiver: int, timestep: int, own_detection: Detection
+) -> list[Detection]:
+    """
+    Delivers every packet due by this timestep and returns what the receiver knows:
+    one Detection per agent, ordered by vehicle_id. The receiver's own entry is its
+    fresh detection, each teammate's is the newest packet received from them so far
+    (possibly stale), or an empty Detection if nothing has arrived yet.
+    """
+    latest = latest_received[receiver]
+    pending: deque[tuple[int, Detection]] = deque()
+    for deliver_at, packet in packet_queues[receiver]:
+        if deliver_at > timestep:
+            pending.append((deliver_at, packet))
+            continue
+        # with RANDOM or DISTANCE delays an older packet can arrive after a newer one
+        sender = packet.vehicle_id
+        if sender not in latest or packet.timestamp > latest[sender].timestamp:
+            latest[sender] = packet
+    packet_queues[receiver] = pending
+
+    available = []
+    for sender in range(len(packet_queues)):
+        if sender == receiver:
+            available.append(replace(own_detection, timestamp=timestep))
+        elif sender in latest:
+            available.append(latest[sender])
+        else:
+            available.append(
+                Detection(
+                    vehicle_id=sender,
+                    object_ids=[],
+                    obs_states=np.empty((0, 4)),
+                    obs_variances=np.empty((0, 4)),
+                    timestamp=-1,
+                )
+            )
+    return available
+
+
 def record_state(env: gym.Env, result: EpisodeResult) -> None:
     base_env = cast(AbstractEnv, env.unwrapped)
     agents = base_env.controlled_vehicles
@@ -295,7 +388,6 @@ def run_simulation(
     share_information: bool = False,
     delay_type: DelayType = DelayType.NONE,
 ) -> EpisodeResult:
-    global packet_queues
     observations, info = env.reset(seed=seed)
     base_env = cast(AbstractEnv, env.unwrapped)
     rng = np.random.default_rng(seed)
@@ -310,7 +402,9 @@ def run_simulation(
     simulation_terminated = False
     timestep = 0
 
-    packet_queues = {idx: deque() for idx in range(len(base_env.controlled_vehicles))}
+    reset_comms(len(base_env.controlled_vehicles))
+    # separate generator, so delay sampling doesn't shift the sensor-noise sequence
+    comms_rng = np.random.default_rng([seed, 1])
 
     # Track whether any vehicles are stuck, and if so, end the simulation
     # each list item is the last x position, and the number of steps since update
@@ -345,7 +439,14 @@ def run_simulation(
 
         detections = sense(base_env, rng)
         if share_information:
-            detections = share(base_env, detections)
+            enqueue_observations(detections, timestep, delay_type, agents, comms_rng)
+            # share() fuses a view for every agent; receiver j keeps entry j
+            detections = [
+                share(
+                    base_env, dequeue_observations(j, timestep, detections[j]), timestep
+                )[j]
+                for j in range(len(agents))
+            ]
         noisy_obs = [to_observation(v, d) for v, d in zip(agents, detections)]
         actions = tuple(
             planner.plan(*noisy_obs[i])
@@ -381,7 +482,7 @@ def run_simulation(
             metrics[i].timesteps_driving += 1
             metrics[i].crashed = result.crashed[i]
             metrics[i].reached_goal = result.reached_goal[i]
-            metrics[i].distance = v.position[0] = start_x[i]
+            metrics[i].distance = v.position[0] - start_x[i]
             speed_sums[i] += v.speed
             max_speeds[i] = max(max_speeds[i], v.speed)
 
@@ -448,7 +549,7 @@ def main() -> None:
     parser.add_argument(
         "--delay_type",
         default="none",
-        help="Type of delay. Options are 'none', 'uniform', 'random'.",
+        help="Type of delay. Options are ('none', 'uniform', 'random', 'distance').",
     )
 
     args = parser.parse_args()
@@ -465,7 +566,7 @@ def main() -> None:
             seed + episode,
             scenario,
             share_information=args.share,
-            delay_type=args.delay_type,
+            delay_type=convert_to_delaytype(args.delay_type),
         )
 
     if args.print_metrics is True:
