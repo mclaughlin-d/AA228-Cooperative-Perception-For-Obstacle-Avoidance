@@ -289,6 +289,7 @@ def run_simulation(
     seed: int,
     scenario: Scenario | None = None,
     share_information: bool = False,
+    calculate_metrics: bool = False,
 ) -> EpisodeResult:
     observations, info = env.reset(seed=seed)
     base_env = cast(AbstractEnv, env.unwrapped)
@@ -368,14 +369,15 @@ def run_simulation(
         result.crashed = [bool(v.crashed) for v in agents]
         result.reached_goal = [bool(v.position[0] >= goal_x) for v in agents]
 
-        for i, v in enumerate(base_env.controlled_vehicles):
-            add_action_to_metric(metrics[i], actions[i])
-            metrics[i].timesteps_driving += 1
-            metrics[i].crashed = result.crashed[i]
-            metrics[i].reached_goal = result.reached_goal[i]
-            metrics[i].distance = v.position[0] = start_x[i]
-            speed_sums[i] += v.speed
-            max_speeds[i] = max(max_speeds[i], v.speed)
+        if calculate_metrics:
+            for i, v in enumerate(base_env.controlled_vehicles):
+                add_action_to_metric(metrics[i], actions[i])
+                metrics[i].timesteps_driving += 1
+                metrics[i].crashed = result.crashed[i]
+                metrics[i].reached_goal = result.reached_goal[i]
+                metrics[i].distance = v.position[0] - start_x[i]
+                speed_sums[i] += v.speed
+                max_speeds[i] = max(max_speeds[i], v.speed)
 
         # TODO: terminate when any vehicles crash, or just the lead one?
         if (
@@ -388,11 +390,12 @@ def run_simulation(
 
         timestep += 1
 
-    for i, v in enumerate(base_env.controlled_vehicles):
-        metrics[i].max_speed = max_speeds[i]
-        metrics[i].mean_speed = speed_sums[i] / metrics[i].timesteps_driving
+    if calculate_metrics:
+        for i, v in enumerate(base_env.controlled_vehicles):
+            metrics[i].max_speed = max_speeds[i]
+            metrics[i].mean_speed = speed_sums[i] / metrics[i].timesteps_driving
 
-    episode_metrics.append(copy.deepcopy(metrics))
+        episode_metrics.append(copy.deepcopy(metrics))
     return result
 
 
@@ -452,6 +455,7 @@ def main() -> None:
             seed + episode,
             scenario,
             share_information=args.share,
+            calculate_metrics=args.print_metrics,
         )
 
     if args.print_metrics is True:
