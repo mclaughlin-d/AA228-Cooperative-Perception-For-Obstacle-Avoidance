@@ -29,7 +29,7 @@ class Detection:
     vehicle_id: int
     object_ids: list[int]
     obs_states: np.ndarray
-    obs_variances: np.ndarray
+    obs_stddevs: np.ndarray
     timestamp: int
 
 

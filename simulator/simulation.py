@@ -366,7 +366,7 @@ def dequeue_observations(
                     vehicle_id=sender,
                     object_ids=[],
                     obs_states=np.empty((0, 4)),
-                    obs_variances=np.empty((0, 4)),
+                    obs_stddevs=np.empty((0, 4)),
                     timestamp=-1,
                 )
             )

@@ -13,7 +13,7 @@ SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
-
+ACCELERATION_NOISE = 0.1
 
 _next_uid = itertools.count()
 
@@ -69,7 +69,7 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
     for vehicle_id, agent in enumerate(env.controlled_vehicles):
         object_ids = []
         obs_states = []
-        obs_variances = []
+        obs_stddevs = []
         for index, body in enumerate(bodies):
             if body is agent:
                 # We skip the agent's own detection of itself, this function is
@@ -90,13 +90,13 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
 
             object_ids.append(body_uid(body))
             obs_states.append(true_state(body) + rng.normal(0.0, sigma))
-            obs_variances.append(sigma)
+            obs_stddevs.append(sigma)
         all_detections.append(
             Detection(
                 vehicle_id=vehicle_id,
                 object_ids=object_ids,
                 obs_states=np.array(obs_states),
-                obs_variances=np.array(obs_variances),
+                obs_stddevs=np.array(obs_stddevs),
                 timestamp=0,  # TODO
             )
         )
@@ -124,10 +124,10 @@ def share(
     dt = 1.0 / env.unwrapped.config["policy_frequency"]
 
     # Collect every report of each object, keyed by body_uid.
-    # object_ids[k] lines up with row k of obs_states / obs_variances.
+    # object_ids[k] lines up with row k of obs_states / obs_stddevs.
     reports: dict[int, list[tuple[np.ndarray, np.ndarray, int]]] = {}
     for d in all_detections:
-        for obj_id, state, sigma in zip(d.object_ids, d.obs_states, d.obs_variances):
+        for obj_id, state, sigma in zip(d.object_ids, d.obs_states, d.obs_stddevs):
             reports.setdefault(obj_id, []).append((state, sigma, d.timestamp))
 
     fused: dict[int, tuple[np.ndarray, np.ndarray]] = {}
@@ -136,9 +136,18 @@ def share(
         sigmas = np.array([v for _, v, _ in rs])
         timestamps = np.array([t for _, _, t in rs])
 
-        # TODO: increase uncertainty for modified states
-        states[:, 0] = states[:, 0] + states[:, 2] * (timestep - timestamps) * dt
-        states[:, 1] = states[:, 1] + states[:, 3] * (timestep - timestamps) * dt
+        observation_age = (timestep - timestamps) * dt
+
+        # update belief of state proportional to time, using believed velocity
+        states[:, 0] = states[:, 0] + states[:, 2] * observation_age
+        states[:, 1] = states[:, 1] + states[:, 3] * observation_age
+
+        # update position uncertainty quadratically with respect to time and velocity
+        sigmas[:, 0:1] = (sigmas[:, 0:1]**2 + sigmas[:, 2:3]**2 * observation_age**2 + ACCELERATION_NOISE**3/3) ** (1 / 2)
+
+        # update velocity variance linearly with time
+        sigmas[:, 2:3] = (sigmas[:, 2:3]**2 + ACCELERATION_NOISE * observation_age) ** (1 / 2)
+ 
 
         # weight coefficients for all numerator terms
         w_temp = 1.0 / sigmas**2
@@ -156,13 +165,13 @@ def share(
         # gets the relevant values from the (4, 4) matrix
         f_temp = np.diag(f_temp_a)
 
-        # applies the weights and calculates new variances
+        # applies the weights and calculates new std devs
         weighted_value = f_temp / weights
-        weighted_variance = weights ** (-1 / 2)
+        weighted_stddev = weights ** (-1 / 2)
 
         fused[obj_id] = (
             weighted_value.squeeze(),  # use squeeze here to pop an extra dimension which sometimes occurs
-            weighted_variance.squeeze(),
+            weighted_stddev.squeeze(),
         )
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
@@ -179,7 +188,7 @@ def share(
                 vehicle_id=vehicle_id,
                 object_ids=ids,
                 obs_states=np.array([fused[i][0] for i in ids]).reshape(-1, 4),
-                obs_variances=np.array([fused[i][1] for i in ids]).reshape(-1, 4),
+                obs_stddevs=np.array([fused[i][1] for i in ids]).reshape(-1, 4),
                 timestamp=all_detections[vehicle_id].timestamp,
             )
         )
@@ -205,10 +214,10 @@ def to_observation(
                 if obs[0] > agent.position[0] - REAR_CUTOFF
             ]
         ),
-        obs_variances=np.array(
+        obs_stddevs=np.array(
             [
-                var
-                for idx, var in enumerate(detection.obs_variances)
+                stddev
+                for idx, stddev in enumerate(detection.obs_stddevs)
                 if detection.obs_states[idx][0] > agent.position[0] - REAR_CUTOFF
             ]
         ),
@@ -218,6 +227,6 @@ def to_observation(
     # Create the observation, which includes the agent's own state and the
     # states of the filtered objects
     states = [true_state(agent)] + [obs for obs in filtered_detection.obs_states]
-    sigmas = [var for var in filtered_detection.obs_variances]
+    sigmas = [stddev for stddev in filtered_detection.obs_stddevs]
     observation = np.column_stack([np.ones(len(states)), np.array(states)])
     return observation, np.array(sigmas).reshape(-1, 4)
