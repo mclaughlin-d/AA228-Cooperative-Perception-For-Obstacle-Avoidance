@@ -13,7 +13,7 @@ SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
-ACCELERATION_NOISE = 0.1
+ACCELERATION_NOISE = 2.0 # TODO: tune this value?
 
 _next_uid = itertools.count()
 
@@ -59,7 +59,7 @@ def is_occluded(
     )
 
 
-def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
+def sense(env: AbstractEnv, rng: np.random.Generator, timestep: int) -> list[Detection]:
     """Given the environment, returns the full list of detections, for all agents."""
     bodies = env.road.vehicles + env.road.objects
     all_detections = []
@@ -97,7 +97,7 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detection]:
                 object_ids=object_ids,
                 obs_states=np.array(obs_states),
                 obs_stddevs=np.array(obs_stddevs),
-                timestamp=0,  # TODO
+                timestamp=timestep,
             )
         )
     return all_detections
@@ -138,16 +138,22 @@ def share(
 
         observation_age = (timestep - timestamps) * dt
 
+        # TODO: consider filtering observations so only the newest observation of each object is 
+        # included. At least, investigate how this changes behavior
+
         # update belief of state proportional to time, using believed velocity
         states[:, 0] = states[:, 0] + states[:, 2] * observation_age
         states[:, 1] = states[:, 1] + states[:, 3] * observation_age
 
         # update position uncertainty quadratically with respect to time and velocity
-        sigmas[:, 0:1] = (sigmas[:, 0:1]**2 + sigmas[:, 2:3]**2 * observation_age**2 + ACCELERATION_NOISE**3/3) ** (1 / 2)
+        sigmas[:, 0:2] = (
+            sigmas[:, 0:2]**2
+            + sigmas[:, 2:4]**2 * observation_age**2
+            + ACCELERATION_NOISE**3 * observation_age /3
+        ) ** (1 / 2)
 
         # update velocity variance linearly with time
-        sigmas[:, 2:3] = (sigmas[:, 2:3]**2 + ACCELERATION_NOISE * observation_age) ** (1 / 2)
- 
+        sigmas[:, 2:4] = (sigmas[:, 2:4]**2 + ACCELERATION_NOISE * observation_age) ** (1 / 2)
 
         # weight coefficients for all numerator terms
         w_temp = 1.0 / sigmas**2

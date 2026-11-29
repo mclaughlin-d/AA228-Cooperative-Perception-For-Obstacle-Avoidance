@@ -14,8 +14,7 @@ import json
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
-
-from common import LANES, LANE_WIDTH, TARGET_SPEEDS
+from common import LANE_WIDTH, LANES, TARGET_SPEEDS
 
 # m/s; the platoon cruises at top speed, otherwise followers break formation to overtake the lead
 START_SPEED = float(TARGET_SPEEDS[-1])
@@ -38,14 +37,6 @@ class Scenario:
 def blockage_scenario(distance: float = 150.0) -> Scenario:
     """The platoon's lane and the lane to its right are blocked, so every agent has to move left"""
     return Scenario(name="blockage", static_obstacles=[(distance, 1), (distance, 2)])
-
-
-###
-# TODO: add global pool of meassages
-# command line arg for average message latency
-# modify latency by distance from each agent?
-# and add timesteps
-###
 
 
 def random_scenario(rng: np.random.Generator, name: str) -> Scenario:

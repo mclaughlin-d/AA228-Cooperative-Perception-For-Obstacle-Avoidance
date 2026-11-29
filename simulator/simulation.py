@@ -4,7 +4,7 @@ import logging
 import math
 import random
 from collections import deque
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import cast
 
 import gymnasium as gym
@@ -322,9 +322,11 @@ def enqueue_observations(
     agents: list[Vehicle],
     rng: np.random.Generator,
 ) -> None:
-    """Broadcasts each agent's detections to every other agent, stamped with the send time"""
-    for sender, detection in enumerate(detections):
-        packet = replace(detection, timestamp=timestep)
+    """
+    Broadcasts each agent's detections to every other agent. Packets keep the timestamp
+    sense() gave them (when the detection was taken), which share() uses to age them.
+    """
+    for sender, packet in enumerate(detections):
         for receiver in range(len(agents)):
             if receiver == sender:
                 continue
@@ -357,7 +359,7 @@ def dequeue_observations(
     available = []
     for sender in range(len(packet_queues)):
         if sender == receiver:
-            available.append(replace(own_detection, timestamp=timestep))
+            available.append(own_detection)
         elif sender in latest:
             available.append(latest[sender])
         else:
@@ -438,7 +440,7 @@ def run_simulation(
         if scenario is None and timestep % RESPAWN_EVERY_N_TIMESTEPS == 0:
             add_obstacles(base_env, rng)
 
-        detections = sense(base_env, rng)
+        detections = sense(base_env, rng, timestep)
         if share_information:
             enqueue_observations(detections, timestep, delay_type, agents, comms_rng)
             # share() fuses a view for every agent; receiver j keeps entry j
