@@ -2,8 +2,8 @@
 
 import numpy as np
 
-# process noise std dev per sqrt(second) on [x, y, vx, vy]: motion the model misses
-PROCESS_NOISE = np.array([0.1, 0.1, 1.0, 1.0])
+# process noise std dev per sqrt(second) on [x, y, vx, vy]: motion the model misses.
+PROCESS_NOISE = np.array([0.1, 0.1, 1.0, 0.1])
 
 
 class ConstantVelocityMotion:
