@@ -1,6 +1,6 @@
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 
@@ -8,37 +8,64 @@ from perception import Detections
 
 logger = logging.getLogger(__name__)
 
+N_PARTICLES = 100
+INJECT_FRACTION = 0.05  # share of particles redrawn from each detection; 0 = plain 19.6
+
+
+class MotionModel(Protocol):
+    """How objects move between timesteps: the transition model T(s' | s)"""
+
+    def propagate(
+        self, particles: np.ndarray, dt: float, rng: np.random.Generator
+    ) -> np.ndarray:
+        """(n, 4) particles of [x, y, vx, vy] now -> (n, 4) particles dt seconds later"""
+        ...
+
+
+class ObservationModel(Protocol):
+    """How detections relate to the true state: the observation model O(z | s)"""
+
+    def log_likelihood(
+        self, particles: np.ndarray, z: np.ndarray, sigma: np.ndarray
+    ) -> np.ndarray:
+        """(n,) log O(z | particle) for each of the (n, 4) particles, up to a constant"""
+        ...
+
+    def draw(
+        self, z: np.ndarray, sigma: np.ndarray, n: int, rng: np.random.Generator
+    ) -> np.ndarray:
+        """(n, 4) states consistent with detection z"""
+        ...
+
 
 class ObstacleFilter:
     """
-    Particle filter: belief about one object, as N particles of [x, y, vx, vy].
-    Same motion model as the planner (solver.step): constant velocity.
+    Particle filter: belief about one object, as N particles of [x, y, vx, vy]
+    (Kochenderfer et al., Algorithms for Decision Making, 19.6, with injection from 19.7).
+    How objects move and how detections are scored come from the models passed in.
     """
-
-    # Floor on sensor std dev of [x, y, vx, vy] in the likelihood
-    MIN_SIGMA = np.array([0.1, 0.1, 0.5, 0.5])
-    # process noise std dev per sqrt(second) on [x, y, vx, vy]: motion the model misses
-    PROCESS_NOISE = np.array([0.1, 0.1, 1.0, 1.0])
-    INJECT_FRACTION = 0.05  # share of particles redrawn from each detection
 
     def __init__(
         self,
         z: np.ndarray,
         sigma: np.ndarray,
+        motion: MotionModel,
+        observation: ObservationModel,
         rng: np.random.Generator,
-        n_particles: int = 100,
+        n_particles: int = N_PARTICLES,
+        inject_fraction: float = INJECT_FRACTION,
     ) -> None:
         """z, sigma: first detection ([x,y,vx,vy] and its std dev)"""
+        self.motion = motion
+        self.observation = observation
         self.rng = rng
         self.n = n_particles
-        self.particles = self._draw(z, sigma, self.n)
+        self.inject_fraction = inject_fraction
+        self.particles = observation.draw(z, sigma, self.n, rng)
 
     def predict(self, dt: float) -> None:
-        """Move every particle forward dt seconds: constant velocity, then process noise"""
-        self.particles[:, 0:2] += self.particles[:, 2:4] * dt
-        self.particles += self.rng.normal(
-            0.0, self.PROCESS_NOISE * np.sqrt(dt), size=self.particles.shape
-        )
+        """Move every particle forward dt seconds through the motion model"""
+        self.particles = self.motion.propagate(self.particles, dt, self.rng)
 
     def update(self, z: np.ndarray, sigma: np.ndarray) -> None:
         """
@@ -61,16 +88,10 @@ class ObstacleFilter:
         """Belief std dev of [x, y, vx, vy]"""
         return self.particles.std(axis=0)
 
-    def _draw(self, z: np.ndarray, sigma: np.ndarray, n: int) -> np.ndarray:
-        """n particles drawn around a detection"""
-        sigma = np.maximum(sigma, self.MIN_SIGMA)
-        return z + self.rng.normal(0.0, sigma, size=(n, 4))
-
     def _weights(self, z: np.ndarray, sigma: np.ndarray) -> np.ndarray:
-        """How well each particle matches z: Gaussian likelihood, normalized to sum to 1"""
-        sigma = np.maximum(sigma, self.MIN_SIGMA)
-        # log space, so tiny likelihoods don't underflow to 0
-        log_w = -0.5 * np.sum(((self.particles - z) / sigma) ** 2, axis=1)
+        """How well each particle matches z, normalized to sum to 1"""
+        log_w = self.observation.log_likelihood(self.particles, z, sigma)
+        # subtract the max before exponentiating, so tiny likelihoods don't underflow to 0
         w = np.exp(log_w - log_w.max())
         return w / w.sum()
 
@@ -81,10 +102,10 @@ class ObstacleFilter:
 
     def _inject(self, z: np.ndarray, sigma: np.ndarray) -> None:
         """Replace a few random particles with fresh draws near the detection (against particle depletion)"""
-        n_inject = int(self.INJECT_FRACTION * self.n)
+        n_inject = int(self.inject_fraction * self.n)
         if n_inject > 0:
             slots = self.rng.choice(self.n, size=n_inject, replace=False)
-            self.particles[slots] = self._draw(z, sigma, n_inject)
+            self.particles[slots] = self.observation.draw(z, sigma, n_inject, self.rng)
 
 
 @dataclass
@@ -100,19 +121,24 @@ class FactoredBelief:
 
     def __init__(
         self,
-        filter_factory: Callable[
-            [np.ndarray, np.ndarray, np.random.Generator], ObstacleFilter
-        ],
+        motion: MotionModel,
+        observation: ObservationModel,
         rng: np.random.Generator,
+        n_particles: int = N_PARTICLES,
+        inject_fraction: float = INJECT_FRACTION,
         max_misses: int = 20,
     ) -> None:
         """
-        filter_factory: (z, sigma, rng) of the first detection -> a new filter
+        motion, observation: the models every object's filter uses
         rng: shared by every filter, so runs are reproducible from the seed
+        n_particles, inject_fraction: settings for every object's filter
         max_misses: consecutive timesteps without a detection before a track is dropped
         """
-        self.filter_factory = filter_factory
+        self.motion = motion
+        self.observation = observation
         self.rng = rng
+        self.n_particles = n_particles
+        self.inject_fraction = inject_fraction
         self.max_misses = max_misses
         self.tracks: dict[int, Track] = {}
 
@@ -127,7 +153,16 @@ class FactoredBelief:
                 self.tracks[index].filter.update(z, sigma)
                 self.tracks[index].misses = 0
             else:
-                self.tracks[index] = Track(self.filter_factory(z, sigma, self.rng))
+                new_filter = ObstacleFilter(
+                    z,
+                    sigma,
+                    self.motion,
+                    self.observation,
+                    self.rng,
+                    self.n_particles,
+                    self.inject_fraction,
+                )
+                self.tracks[index] = Track(new_filter)
 
         self.tracks = {
             i: t for i, t in self.tracks.items() if t.misses <= self.max_misses

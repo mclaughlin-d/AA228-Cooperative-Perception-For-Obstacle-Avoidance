@@ -10,9 +10,73 @@ SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
+# belief setting, not sensor: floor on the std dev of [x, y, vx, vy] the belief scores
+# detections with
+MIN_SIGMA = np.array([0.1, 0.1, 0.5, 0.5])
 
 # index of the object in road.vehicles + road.objects -> (state [x, y, vx, vy], noise std dev of each state component)
 Detections = dict[int, tuple[np.ndarray, np.ndarray]]
+
+
+class GaussianObservation:
+    """
+    The Gaussian noise model, in one place. A detection is the true state plus Gaussian
+    noise whose std dev sigma grows linearly with distance.
+
+    Sensor side (how the world produces detections): observe, fuse.
+    Belief side (how the agent scores detections): log_likelihood, draw.
+    """
+
+    def __init__(
+        self,
+        noise_at_max_range: np.ndarray = NOISE_AT_MAX_RANGE,
+        min_noise_scale: float = MIN_NOISE_SCALE,
+        min_sigma: np.ndarray = MIN_SIGMA,
+    ) -> None:
+        """
+        noise_at_max_range, min_noise_scale: the sensor's noise (see module constants)
+        min_sigma: belief side only. The belief trusts a detection at most this much:
+            agents' own states come with sigma 0, and velocity's tiny sigma would
+            otherwise collapse the particles
+        """
+        self.noise_at_max_range = noise_at_max_range
+        self.min_noise_scale = min_noise_scale
+        self.min_sigma = min_sigma
+
+    def observe(
+        self, state: np.ndarray, distance: float, rng: np.random.Generator
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """A noisy detection (z, sigma) of a body with true state at this distance"""
+        sigma = self.noise_at_max_range * max(
+            distance / SENSOR_RANGE, self.min_noise_scale
+        )
+        return state + rng.normal(0.0, sigma), sigma
+
+    def fuse(
+        self, detections: list[tuple[np.ndarray, np.ndarray]]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Combine detections of one body into one (z, sigma) by inverse-variance weighting,
+        so precise detections count more. Per component of [x, y, vx, vy]:
+            z = sum_i(z_i / sigma_i^2) / sum_i(1 / sigma_i^2),  sigma = sum_i(1 / sigma_i^2)^(-1/2)
+        """
+        states, sigmas = (np.array(a) for a in zip(*detections))
+        w = 1.0 / sigmas**2
+        return (w * states).sum(axis=0) / w.sum(axis=0), w.sum(axis=0) ** -0.5
+
+    def log_likelihood(
+        self, particles: np.ndarray, z: np.ndarray, sigma: np.ndarray
+    ) -> np.ndarray:
+        """(n,) log O(z | particle) for each of the (n, 4) particles, up to a constant"""
+        sigma = np.maximum(sigma, self.min_sigma)
+        return -0.5 * np.sum(((particles - z) / sigma) ** 2, axis=1)
+
+    def draw(
+        self, z: np.ndarray, sigma: np.ndarray, n: int, rng: np.random.Generator
+    ) -> np.ndarray:
+        """(n, 4) states drawn around detection z"""
+        sigma = np.maximum(sigma, self.min_sigma)
+        return z + rng.normal(0.0, sigma, size=(n, 4))
 
 
 def true_state(body: RoadObject) -> np.ndarray:
@@ -39,7 +103,9 @@ def is_occluded(
     )
 
 
-def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
+def sense(
+    env: AbstractEnv, sensor: GaussianObservation, rng: np.random.Generator
+) -> list[Detections]:
     """Given the environment, returns the full list of detections, for all agents."""
     bodies = env.road.vehicles + env.road.objects
     all_detections = []
@@ -63,63 +129,25 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
             ):
                 continue
 
-            # Noise model: Scale the noise linearly with distance
-            sigma = NOISE_AT_MAX_RANGE * max(distance / SENSOR_RANGE, MIN_NOISE_SCALE)
-            detections[index] = (true_state(body) + rng.normal(0.0, sigma), sigma)
+            detections[index] = sensor.observe(true_state(body), distance, rng)
         all_detections.append(detections)
     return all_detections
 
 
-def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections]:
+def share(
+    env: AbstractEnv, sensor: GaussianObservation, all_detections: list[Detections]
+) -> list[Detections]:
     """
     Every agent receives the platoon's pooled detections. An object seen by multiple agents
-    is averaged, and each agent reports its own state exactly.
-
-    Uses inverse-variance weighting to trust more precise decisions more than less precise ones.
-
-    Formula:
-        y' = sum_i(x_i / v_i**2 ) / sum_j(1 / v_j**2)
-
-    Each element in the observation (x posn, y posn, x vel, y vel) is weighted across all observations
-    of a given body.
+    is fused (sensor.fuse), and each agent reports its own state exactly.
     """
     bodies = env.road.vehicles + env.road.objects
     fused: Detections = {}
 
     for index in range(len(bodies)):
         seen = [d[index] for d in all_detections if index in d]
-        if not seen:
-            continue
-
-        states, sigmas = zip(*seen)
-
-        states = np.array(states)
-        sigmas = np.array(sigmas)
-
-        # weight coefficients for all numerator terms
-        w_temp = 1.0 / sigmas**2
-
-        # sum across columns to get weight terms for denominator
-        weights = np.array([np.sum(w_temp, axis=0)])
-
-        # This is used to calculate the numerator of each term
-        weight_coeff_mat = w_temp.T
-
-        # This stores the temp values after being divided by their own variance (numerator terms)
-        # This should be of shape (4, 4)
-        f_temp_a = weight_coeff_mat @ states
-
-        # gets the relevant values from the (4, 4) matrix
-        f_temp = np.diag(f_temp_a)
-
-        # applies the weights and calculates new variances
-        weighted_value = f_temp / weights
-        weighted_variance = weights ** (-1 / 2)
-
-        fused[index] = (
-            weighted_value.squeeze(),  # use squeeze here to pop an extra dimension which sometimes occurs
-            weighted_variance.squeeze(),
-        )
+        if seen:
+            fused[index] = sensor.fuse(seen)
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
     # interesting phenomenon to study in the report. We could also still model
