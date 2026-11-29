@@ -78,38 +78,47 @@ def share(env: AbstractEnv, all_detections: list[Detection]) -> list[Detection]:
     is averaged, and each agent reports its own state exactly.
     """
     bodies = env.road.vehicles + env.road.objects
-    fused: Detection = {}
-    for index in range(len(bodies)):
-        states = [d.obs_states[index] for d in all_detections if index in d]
-        sigmas = [d.obs_variances[index] for d in all_detections if index in d]
-        if not states or not sigmas:
-            continue
+    agent_ids = [bodies.index(a) for a in env.controlled_vehicles]
 
+    # Collect every report of each object, keyed by body index.
+    # object_ids[k] lines up with row k of obs_states / obs_variances.
+    reports: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
+    for d in all_detections:
+        for obj_id, state, sigma in zip(d.object_ids, d.obs_states, d.obs_variances):
+            reports.setdefault(obj_id, []).append((state, sigma))
+
+    fused: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for obj_id, rs in reports.items():
+        states = np.array([s for s, _ in rs])
+        sigmas = np.array([v for _, v in rs])
         # TODO: We could consider using a more sophisticated fusion method that
-        # trusts precise detections more
-        fused[index] = (
-            np.mean(states, axis=0),
-            np.sqrt(np.sum(np.square(sigmas), axis=0)) / len(sigmas),
+        # trusts precise detections more (e.g. inverse-variance weighting)
+        fused[obj_id] = (
+            states.mean(axis=0),
+            np.sqrt(np.sum(np.square(sigmas), axis=0)) / len(rs),
         )
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
     # interesting phenomenon to study in the report. We could also still model
     # uncertainty in the agent's by combining them with the detections from other agents.
-    for agent in env.controlled_vehicles:
-        fused[bodies.index(agent)] = (true_state(agent), np.zeros(4))
+    for agent, idx in zip(env.controlled_vehicles, agent_ids):
+        fused[idx] = (true_state(agent), np.zeros(4))
 
-    return [
-        Detection(
-            vehicle_id=id,
-            object_ids=[index],  # TODO: verify correctness
-            obs_states=d[0],
-            obs_variances=d[1],
-            timestamp=0,  # TODO
+    # One Detection per agent: everything in the pool except the agent itself
+    # (to_observation adds the agent's own state as row 0)
+    shared = []
+    for vehicle_id, own_idx in enumerate(agent_ids):
+        ids = [i for i in fused if i != own_idx]
+        shared.append(
+            Detection(
+                vehicle_id=vehicle_id,
+                object_ids=ids,
+                obs_states=np.array([fused[i][0] for i in ids]).reshape(-1, 4),
+                obs_variances=np.array([fused[i][1] for i in ids]).reshape(-1, 4),
+                timestamp=all_detections[vehicle_id].timestamp,
+            )
         )
-        for index, d in fused.items()
-        if index != bodies.index(agent)
-        for id, agent in enumerate(env.controlled_vehicles)
-    ]
+    return shared
 
 
 def to_observation(

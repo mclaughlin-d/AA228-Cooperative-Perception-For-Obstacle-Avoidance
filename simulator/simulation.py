@@ -3,6 +3,7 @@ import copy
 import logging
 import math
 import random
+from collections import deque
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -13,6 +14,7 @@ from common import (
     LANES,
     TARGET_SPEEDS,
     AgentMetrics,
+    DelayType,
     add_action_to_metric,
     print_metric,
 )
@@ -20,13 +22,10 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.road.road import Road
 from highway_env.vehicle.kinematics import Vehicle
 from highway_env.vehicle.objects import Obstacle
-from matplotlib import pyplot as plt
 from obstacle import AnimalObstacle, StopAndGoObstacle
 from perception import sense, share, to_observation
 from scenario import START_SPEED, Scenario, blockage_scenario
 from solver import POMCP, Action, idle_biased_policy
-from collections import deque
-
 
 logger = logging.getLogger(__name__)
 
@@ -294,6 +293,7 @@ def run_simulation(
     seed: int,
     scenario: Scenario | None = None,
     share_information: bool = False,
+    delay_type: DelayType = DelayType.NONE,
 ) -> EpisodeResult:
     global packet_queues
     observations, info = env.reset(seed=seed)
@@ -445,6 +445,11 @@ def main() -> None:
         action="store_true",
         help="Print metrics for each agent in the simulation",
     )
+    parser.add_argument(
+        "--delay_type",
+        default="none",
+        help="Type of delay. Options are 'none', 'uniform', 'random'.",
+    )
 
     args = parser.parse_args()
     scenario = blockage_scenario() if args.blockage else None
@@ -460,6 +465,7 @@ def main() -> None:
             seed + episode,
             scenario,
             share_information=args.share,
+            delay_type=args.delay_type,
         )
 
     if args.print_metrics is True:

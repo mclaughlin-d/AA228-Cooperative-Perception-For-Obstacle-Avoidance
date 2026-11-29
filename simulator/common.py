@@ -17,6 +17,12 @@ class Action(IntEnum):
     SLOWER = 4
 
 
+class DelayType(IntEnum):
+    NONE = 0
+    UNIFORM = 1
+    RANDOM = 2
+
+
 @dataclass
 class Detection:
     vehicle_id: int
