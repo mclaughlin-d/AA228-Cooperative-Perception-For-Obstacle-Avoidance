@@ -20,7 +20,10 @@ def true_state(body: RoadObject) -> np.ndarray:
 
 
 def is_occluded(
-    observer: RoadObject, target: RoadObject, bodies: list[RoadObject]
+    observer: RoadObject,
+    target: RoadObject,
+    bodies: list[RoadObject],
+    polygons: list[Polygon],
 ) -> bool:
     """True if another body blocks the line of sight to the target's center"""
 
@@ -30,8 +33,8 @@ def is_occluded(
     # Check if the line of sight intersects any other body's polygon
     # If yes, the target is occluded
     return any(
-        line_of_sight.intersects(Polygon(b.polygon()))
-        for b in bodies
+        line_of_sight.intersects(polygons[idx])
+        for idx, b in enumerate(bodies)
         if b is not observer and b is not target
     )
 
@@ -40,6 +43,9 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
     """Given the environment, returns the full list of detections, for all agents."""
     bodies = env.road.vehicles + env.road.objects
     all_detections = []
+
+    body_polygons: list[Polygon] = [Polygon(b.polygon()) for b in bodies]
+
     for agent in env.controlled_vehicles:
         detections: Detections = {}
         for index, body in enumerate(bodies):
@@ -52,7 +58,9 @@ def sense(env: AbstractEnv, rng: np.random.Generator) -> list[Detections]:
             distance = float(np.linalg.norm(body.position - agent.position))
 
             # Skip objects that are too far away to be detected or occluded
-            if distance > SENSOR_RANGE or is_occluded(agent, body, bodies):
+            if distance > SENSOR_RANGE or is_occluded(
+                agent, body, bodies, body_polygons
+            ):
                 continue
 
             # Noise model: Scale the noise linearly with distance
@@ -66,20 +74,51 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
     """
     Every agent receives the platoon's pooled detections. An object seen by multiple agents
     is averaged, and each agent reports its own state exactly.
+
+    Uses inverse-variance weighting to trust more precise decisions more than less precise ones.
+
+    Formula:
+        y' = sum_i(x_i / v_i**2 ) / sum_j(1 / v_j**2)
+
+    Each element in the observation (x posn, y posn, x vel, y vel) is weighted across all observations
+    of a given body.
     """
     bodies = env.road.vehicles + env.road.objects
     fused: Detections = {}
+
     for index in range(len(bodies)):
         seen = [d[index] for d in all_detections if index in d]
         if not seen:
             continue
+
         states, sigmas = zip(*seen)
 
-        # TODO: We could consider using a more sophisticated fusion method that
-        # trusts precise detections more
+        states = np.array(states)
+        sigmas = np.array(sigmas)
+
+        # weight coefficients for all numerator terms
+        w_temp = 1.0 / sigmas**2
+
+        # sum across columns to get weight terms for denominator
+        weights = np.array([np.sum(w_temp, axis=0)])
+
+        # This is used to calculate the numerator of each term
+        weight_coeff_mat = w_temp.T
+
+        # This stores the temp values after being divided by their own variance (numerator terms)
+        # This should be of shape (4, 4)
+        f_temp_a = weight_coeff_mat @ states
+
+        # gets the relevant values from the (4, 4) matrix
+        f_temp = np.diag(f_temp_a)
+
+        # applies the weights and calculates new variances
+        weighted_value = f_temp / weights
+        weighted_variance = weights ** (-1 / 2)
+
         fused[index] = (
-            np.mean(states, axis=0),
-            np.sqrt(np.sum(np.square(sigmas), axis=0)) / len(sigmas),
+            weighted_value.squeeze(),  # use squeeze here to pop an extra dimension which sometimes occurs
+            weighted_variance.squeeze(),
         )
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
