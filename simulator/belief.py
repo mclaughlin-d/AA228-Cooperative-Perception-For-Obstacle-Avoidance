@@ -76,9 +76,9 @@ class ObstacleFilter:
         self._resample(w)
         self._inject(z, sigma)
 
-    def sample(self, rng: np.random.Generator) -> np.ndarray:
+    def sample(self) -> np.ndarray:
         """One particle; weights are uniform after resampling"""
-        return self.particles[rng.integers(self.n)].copy()
+        return self.particles[self.rng.integers(self.n)].copy()
 
     def mean(self) -> np.ndarray:
         """Belief mean of [x, y, vx, vy]"""
@@ -168,11 +168,11 @@ class FactoredBelief:
             i: t for i, t in self.tracks.items() if t.misses <= self.max_misses
         }
 
-    def sample(self, rng: np.random.Generator) -> np.ndarray:
+    def sample(self) -> np.ndarray:
         """One draw of every tracked object: (n, 4) rows of [x, y, vx, vy]"""
         if not self.tracks:
             return np.empty((0, 4))
-        return np.array([t.filter.sample(rng) for t in self.tracks.values()])
+        return np.array([t.filter.sample() for t in self.tracks.values()])
 
     def log_state(
         self,

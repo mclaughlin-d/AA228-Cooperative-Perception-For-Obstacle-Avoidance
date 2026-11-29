@@ -16,5 +16,9 @@ class ConstantVelocityMotion:
         """(n, 4) particles of [x, y, vx, vy] now -> (n, 4) particles dt seconds later"""
         moved = particles.copy()
         moved[:, 0:2] += moved[:, 2:4] * dt
-        moved += rng.normal(0.0, self.process_noise * np.sqrt(dt), size=moved.shape)
+        # no noise -> draw nothing, so a noise-free model (the planner's) leaves rng untouched
+        if np.any(self.process_noise):
+            moved += rng.normal(
+                0.0, self.process_noise * np.sqrt(dt), size=moved.shape
+            )
         return moved

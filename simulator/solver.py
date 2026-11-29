@@ -6,8 +6,9 @@ import logging
 from collections.abc import Sequence
 
 import numpy as np
-from belief import FactoredBelief
+from belief import FactoredBelief, MotionModel
 from common import ACTION_EFFECTS, LANE_WIDTH, LANES, TARGET_SPEEDS, Action
+from motion import ConstantVelocityMotion
 from perception import REAR_CUTOFF
 
 logger = logging.getLogger(__name__)
@@ -38,12 +39,16 @@ class POMCP:
     with the tree branching on actions and observation buckets.
     """
 
-    def __init__(self, env, rollout_policy, seed, config=None):
+    def __init__(
+        self, env, rollout_policy, seed, config=None, motion: MotionModel | None = None
+    ):
         """
             New POMCP instance.
 
         :param config: the mcts configuration. Use default if None.
         :param rollout_policy: the rollout policy used to estimate the value of a leaf node
+        :param motion: how other objects move during planning. Default: the beliefs'
+            constant-velocity model without noise, so rollouts stay deterministic
         """
         self.config = {
             "episodes": 100,
@@ -55,6 +60,9 @@ class POMCP:
         self.env = env
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
+        self.motion = (
+            motion if motion is not None else ConstantVelocityMotion(np.zeros(4))
+        )
 
         self.dt = (
             1.0 / env.unwrapped.config["policy_frequency"]
@@ -122,7 +130,7 @@ class POMCP:
             if (i + 1) % 10 == 0:
                 logger.debug("{} / {}".format(i + 1, self.config["episodes"]))
             # Each episode starts from one draw of the world (history MCTS: s ~ b)
-            others = belief.sample(self.np_random)
+            others = belief.sample()
             others = others[others[:, 0] > ego[0] - REAR_CUTOFF]
             self.run((ego.copy(), others), None)
         return self.root.selection_rule()
@@ -155,7 +163,10 @@ class POMCP:
         crashed = False
         for _ in range(SUBSTEPS):
             ego[0:2] += ego[2:4] * self.dt / SUBSTEPS
-            objects[:, 0:2] += objects[:, 2:4] * self.dt / SUBSTEPS
+            # in place: state holds this array
+            objects[:] = self.motion.propagate(
+                objects, self.dt / SUBSTEPS, self.np_random
+            )
             dx = objects[:, 0] - ego[0]
             dy = objects[:, 1] - ego[1]
             if np.any((np.abs(dx) < CRASH_DX) & (np.abs(dy) < CRASH_DY)):
