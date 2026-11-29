@@ -148,7 +148,7 @@ def share(
         sigmas[:, 0:2] = (
             sigmas[:, 0:2]**2
             + sigmas[:, 2:4]**2 * observation_age**2
-            + ACCELERATION_NOISE**3 * observation_age /3
+            + ACCELERATION_NOISE * observation_age**3 /3
         ) ** (1 / 2)
 
         # update velocity variance linearly with time
