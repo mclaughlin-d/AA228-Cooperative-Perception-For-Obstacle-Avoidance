@@ -136,14 +136,13 @@ def share(
         sigmas = np.array([v for _, v, _ in rs])
         timestamps = np.array([t for _, _, t in rs])
 
-        observation_age = (timestep - timestamps) * dt
+        observation_age = ((timestep - timestamps) * dt)[:, None]
 
         # TODO: consider filtering observations so only the newest observation of each object is 
         # included. At least, investigate how this changes behavior
 
         # update belief of state proportional to time, using believed velocity
-        states[:, 0] = states[:, 0] + states[:, 2] * observation_age
-        states[:, 1] = states[:, 1] + states[:, 3] * observation_age
+        states[:, 0:2] = states[:, 0:2] + states[:, 2:4] * observation_age
 
         # update position uncertainty quadratically with respect to time and velocity
         sigmas[:, 0:2] = (
