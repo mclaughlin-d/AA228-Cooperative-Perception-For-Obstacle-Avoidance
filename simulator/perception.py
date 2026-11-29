@@ -75,23 +75,50 @@ def share(env: AbstractEnv, all_detections: list[Detections]) -> list[Detections
     Every agent receives the platoon's pooled detections. An object seen by multiple agents
     is averaged, and each agent reports its own state exactly.
 
-    Uses inverse-variance weighting to trust more precise decisions more than less precise ones
+    Uses inverse-variance weighting to trust more precise decisions more than less precise ones.
+
+    Formula:
+        y' = sum_i(x_i / v_i**2 ) / sum_j(1 / v_j**2)
+
+    Each element in the observation (x posn, y posn, x vel, y vel) is weighted across all observations
+    of a given body.
     """
     bodies = env.road.vehicles + env.road.objects
+    fused: Detections = {}
 
     for index in range(len(bodies)):
         seen = [d[index] for d in all_detections if index in d]
         if not seen:
             continue
+
         states, sigmas = zip(*seen)
 
-        weights = 1 / np.squares(sigmas)
-        weight_denom = np.sum([1 / (sigma**2) for sigma in sigmas])
-        weighted_value = np.sum(np.asarray(states) * weights, axis=0) / weight_denom
+        states = np.array(states)
+        sigmas = np.array(sigmas)
+
+        # weight coefficients for all numerator terms
+        w_temp = 1.0 / sigmas**2
+
+        # sum across columns to get weight terms for denominator
+        weights = np.array([np.sum(w_temp, axis=0)])
+
+        # This is used to calculate the numerator of each term
+        weight_coeff_mat = w_temp.T
+
+        # This stores the temp values after being divided by their own variance (numerator terms)
+        # This should be of shape (4, 4)
+        f_temp_a = weight_coeff_mat @ states
+
+        # gets the relevant values from the (4, 4) matrix
+        f_temp = np.diag(f_temp_a)
+
+        # applies the weights and calculates new variances
+        weighted_value = f_temp / weights
+        weighted_variance = weights ** (-1 / 2)
 
         fused[index] = (
-            weighted_value,
-            np.sqrt(1.0 / weight_denom),
+            weighted_value.squeeze(),  # use squeeze here to pop an extra dimension which sometimes occurs
+            weighted_variance.squeeze(),
         )
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an

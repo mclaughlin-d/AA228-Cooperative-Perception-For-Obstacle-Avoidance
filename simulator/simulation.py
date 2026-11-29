@@ -375,7 +375,7 @@ def run_simulation(
                 metrics[i].timesteps_driving += 1
                 metrics[i].crashed = result.crashed[i]
                 metrics[i].reached_goal = result.reached_goal[i]
-                metrics[i].distance = v.position[0] = start_x[i]
+                metrics[i].distance = v.position[0] - start_x[i]
                 speed_sums[i] += v.speed
                 max_speeds[i] = max(max_speeds[i], v.speed)
 
