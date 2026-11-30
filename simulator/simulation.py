@@ -23,8 +23,8 @@ from highway_env.vehicle.objects import Obstacle
 from matplotlib import pyplot as plt
 from obstacle import AnimalObstacle, StopAndGoObstacle
 from perception import sense, share, to_observation
-from roads import ROADS, RouteFrame, prepare_road, to_road_frame
-from scenario import START_SPEED, Scenario, blockage_scenario
+from roads import ROADS, RouteFrame, prepare_road, speed_limit, to_road_frame
+from scenario import Scenario, blockage_scenario
 from solver import POMCP, Action, idle_biased_policy
 
 logger = logging.getLogger(__name__)
@@ -258,7 +258,7 @@ def describe_ahead(
 
 
 def setup_scenario(
-    env: AbstractEnv, scenario: Scenario, rng: np.random.Generator
+    env: AbstractEnv, scenario: Scenario, rng: np.random.Generator, speed: float
 ) -> float:
     """Places the platoon and the scenario's obstacles, returns the goal's distance along the route"""
     place_agents_together(
@@ -268,8 +268,8 @@ def setup_scenario(
     )
     road = cast(Road, env.road)
     for v in env.controlled_vehicles:
-        v.speed = v.target_speed = START_SPEED
-        v.speed_index = v.speed_to_index(START_SPEED)
+        v.speed = v.target_speed = speed
+        v.speed_index = v.speed_to_index(speed)
     frame = RouteFrame(env)
     s0 = frame.to_road(env.controlled_vehicles[0].position)[0]
 
@@ -280,7 +280,7 @@ def setup_scenario(
 
     for distance, y, x_velocity, y_velocity in scenario.animals:
         # back the animal up so that it is at (distance, y) when the lead vehicle would get there
-        arrival_time = distance / START_SPEED
+        arrival_time = distance / speed
         target = frame.to_world(s0 + distance, y)
         velocity = frame.velocity_to_world(
             s0 + distance, np.array([x_velocity, y_velocity])
@@ -326,16 +326,20 @@ def run_simulation(
     observations, info = env.reset(seed=seed)
     base_env = cast(AbstractEnv, env.unwrapped)
     rng = np.random.default_rng(seed)
-    prepare_road(base_env, START_SPEED)
+    prepare_road(base_env)
     frame = RouteFrame(base_env)
+    speed = speed_limit(base_env)
+    for v in base_env.controlled_vehicles:
+        v.target_speeds = np.array([s for s in TARGET_SPEEDS if s <= speed], dtype=float)
 
     if scenario is None:
         place_agents_together(base_env)
         goal_s = math.inf
         max_steps = NUM_STEPS
     else:
-        goal_s = setup_scenario(base_env, scenario, rng)
-        max_steps = SCENARIO_TIME_LIMIT
+        goal_s = setup_scenario(base_env, scenario, rng, speed)
+        # slower roads get proportionally more time
+        max_steps = math.ceil(SCENARIO_TIME_LIMIT * TARGET_SPEEDS[-1] / speed)
     simulation_terminated = False
     timestep = 0
 
@@ -358,6 +362,7 @@ def run_simulation(
         rollout_policy=idle_biased_policy,
         seed=seed,
         lanes=getattr(base_env, "road_spec", ROADS["straight"]).lanes,
+        max_speed=speed,
     )
 
     agents = base_env.controlled_vehicles

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
-from common import LANE_WIDTH, LANES
+from common import LANE_WIDTH, LANES, TARGET_SPEEDS
 from gymnasium.envs.registration import register, registry
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.highway_env import HighwayEnv
@@ -23,6 +23,8 @@ from highway_env.vehicle.kinematics import Vehicle
 AMPLITUDE = 10.0  # metres the curved highway weaves to each side
 WAVELENGTH = 300.0  # metres per full left-right cycle of the curved highway
 ROAD_LENGTH = 10000.0
+
+LATERAL_ACCELERATION = 3.0  # m/s^2, limits speed through curves: v = sqrt(a / curvature)
 
 ROUTE_START, ROUTE_END = "route_start", "route_end"
 
@@ -289,7 +291,19 @@ def extend_route(network: RoadNetwork, spec: RoadSpec) -> None:
         )
 
 
-def prepare_road(env: AbstractEnv, speed: float) -> None:
+def speed_limit(env: AbstractEnv) -> float:
+    """Fastest of TARGET_SPEEDS that keeps the route's tightest curve within LATERAL_ACCELERATION"""
+    frame = RouteFrame(env)
+    curvature = 0.0
+    for segment in range(len(frame.edges)):
+        lane = frame.reference_lane(segment)
+        longitudinal = np.linspace(0.0, lane.length, max(int(lane.length), 2))
+        headings = np.unwrap([lane.heading_at(l) for l in longitudinal])
+        curvature = max(curvature, float(np.abs(np.gradient(headings, longitudinal)).max()))
+    return float(max(v for v in TARGET_SPEEDS if v**2 * curvature <= LATERAL_ACCELERATION))
+
+
+def prepare_road(env: AbstractEnv) -> None:
     """
     After env.reset(): for roads with an extension, extends the route and replaces the
     environment's own vehicles with the platoon's agents, lined up at the route's start
@@ -313,7 +327,7 @@ def prepare_road(env: AbstractEnv, speed: float) -> None:
             env.road,
             frame.to_world(spec.extension, 0.0),
             frame.heading_at(spec.extension),
-            speed,
+            speed_limit(env),
         )
         env.controlled_vehicles.append(vehicle)
         env.road.vehicles.append(vehicle)

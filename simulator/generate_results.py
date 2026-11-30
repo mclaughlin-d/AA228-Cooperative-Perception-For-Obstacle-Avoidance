@@ -20,10 +20,10 @@ import gymnasium as gym
 import numpy as np
 import pandas as pd
 from PIL import Image
-from scenario import START_SPEED, Scenario, blockage_scenario, load_scenarios
+from scenario import Scenario, blockage_scenario, load_scenarios
 import simulation
 from common import AgentMetrics
-from roads import ROADS
+from roads import ROADS, speed_limit
 from simulation import EpisodeResult, make_env, run_simulation
 from solver import Action
 
@@ -63,23 +63,23 @@ def save_blockage_visuals(seed: int, out: str, road: str) -> None:
     print(f"Saved frames and animations to {out}")
 
 
-def ideal_timesteps(scenario: Scenario, agent: int) -> int:
-    """Fewest planner timesteps for an agent to reach the goal, driving at top speed throughout"""
-    return math.ceil((scenario.goal_distance + agent * scenario.spacing) / START_SPEED)
+def ideal_timesteps(scenario: Scenario, agent: int, speed: float) -> int:
+    """Fewest planner timesteps for an agent to reach the goal, driving at the road's speed limit throughout"""
+    return math.ceil((scenario.goal_distance + agent * scenario.spacing) / speed)
 
 
 def summarize(
-    result: EpisodeResult, metrics: list[AgentMetrics], scenario: Scenario
+    result: EpisodeResult, metrics: list[AgentMetrics], scenario: Scenario, speed: float
 ) -> dict:
     """Episode-level outcome; the episode ends at the first crash, so per-agent outcomes after it are unknown"""
     actions = np.array(result.actions)
     delays = [
-        m.timesteps_driving - ideal_timesteps(scenario, i) if m.reached_goal else None
+        m.timesteps_driving - ideal_timesteps(scenario, i, speed) if m.reached_goal else None
         for i, m in enumerate(metrics)
     ]
     arrived = [d for d in delays if d is not None]
     all_arrived = len(arrived) == len(metrics)
-    last_ideal = ideal_timesteps(scenario, len(metrics) - 1)
+    last_ideal = ideal_timesteps(scenario, len(metrics) - 1, speed)
     return {
         "success": all(result.reached_goal) and not any(result.crashed),
         "crashed": any(result.crashed),
@@ -127,7 +127,10 @@ def evaluate(scenarios: list[Scenario], seeds: int, road: str) -> list[dict]:
                         "sharing": share_information,
                         "num_agents": scenario.num_agents,
                         **summarize(
-                            result, simulation.episode_metrics[-1], scenario
+                            result,
+                            simulation.episode_metrics[-1],
+                            scenario,
+                            speed_limit(env.unwrapped),
                         ),
                     }
                 )

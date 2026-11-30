@@ -43,7 +43,7 @@ class POMCP:
     with the tree branching on actions and observation buckets.
     """
 
-    def __init__(self, env, rollout_policy, seed, config=None, lanes=LANES):
+    def __init__(self, env, rollout_policy, seed, config=None, lanes=LANES, max_speed=TARGET_SPEEDS[-1]):
         """
             New POMCP instance.
 
@@ -61,6 +61,7 @@ class POMCP:
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
         self.lanes = lanes
+        self.speeds = [v for v in TARGET_SPEEDS if v <= max_speed]
         self.actions = (
             list(Action) if lanes > 1 else [Action.IDLE, Action.FASTER, Action.SLOWER]
         ) # with a single lane, the planner only chooses speeds
@@ -146,10 +147,10 @@ class POMCP:
         # ego only stores actual speed, not the target speed level
         # find the nearest level, then step up/down one and clamp to the list
         speed_idx = int(
-            np.argmin(np.abs(np.asarray(TARGET_SPEEDS) - ego[2]))
+            np.argmin(np.abs(np.asarray(self.speeds) - ego[2]))
         )  # nearest target speed
-        speed_idx = min(max(speed_idx + d_speed_idx, 0), len(TARGET_SPEEDS) - 1)
-        ego[2] = TARGET_SPEEDS[speed_idx]
+        speed_idx = min(max(speed_idx + d_speed_idx, 0), len(self.speeds) - 1)
+        ego[2] = self.speeds[speed_idx]
 
         # lane change
         max_y = (self.lanes - 1) * LANE_WIDTH
@@ -176,7 +177,7 @@ class POMCP:
             reward = CRASH_REWARD
         else:
             slow_penalty = -0.5 if ego[2] < 10 else 0.0
-            speed_reward = ego[2] / TARGET_SPEEDS[-1]
+            speed_reward = ego[2] / self.speeds[-1]
             lane_change_reward = -0.1 * abs(target_lane - lane)
             reward = float(slow_penalty + speed_reward + lane_change_reward)
 
