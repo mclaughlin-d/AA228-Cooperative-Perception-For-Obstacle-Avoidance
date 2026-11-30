@@ -23,6 +23,7 @@ from PIL import Image
 from scenario import START_SPEED, Scenario, blockage_scenario, load_scenarios
 import simulation
 from common import AgentMetrics
+from roads import ROADS
 from simulation import EpisodeResult, make_env, run_simulation
 from solver import Action
 
@@ -31,9 +32,9 @@ MODES = [(False, "No sharing"), (True, "Sharing")]
 LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 
-def run_blockage(seed: int) -> dict[bool, EpisodeResult]:
+def run_blockage(seed: int, road: str) -> dict[bool, EpisodeResult]:
     scenario = blockage_scenario()
-    env = make_env(scenario.num_agents, render_mode="rgb_array")
+    env = make_env(scenario.num_agents, render_mode="rgb_array", road=road)
     results = {
         sharing: run_simulation(env, seed, scenario, share_information=sharing)
         for sharing, _ in MODES
@@ -42,12 +43,13 @@ def run_blockage(seed: int) -> dict[bool, EpisodeResult]:
     return results
 
 
-def save_blockage_visuals(seed: int, out: str) -> None:
+def save_blockage_visuals(seed: int, out: str, road: str) -> None:
     """One image per timestep and one animation for each mode"""
     os.makedirs(out, exist_ok=True)
-    results = run_blockage(seed)
+    results = run_blockage(seed, road)
     for sharing, _ in MODES:
-        name = f"blockage_{'sharing' if sharing else 'no_sharing'}"
+        prefix = "blockage" if road == "straight" else f"blockage_{road}"
+        name = f"{prefix}_{'sharing' if sharing else 'no_sharing'}"
         frames = [Image.fromarray(frame) for frame in results[sharing].frames]
         frames[0].save(
             os.path.join(out, f"{name}.gif"),
@@ -104,16 +106,20 @@ def summarize(
     }
 
 
-def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
+def evaluate(scenarios: list[Scenario], seeds: int, road: str) -> list[dict]:
     envs: dict[int, gym.Env] = {}
     rows = []
     for scenario in scenarios:
         if scenario.num_agents not in envs:
-            envs[scenario.num_agents] = make_env(scenario.num_agents, render_mode=None)
+            envs[scenario.num_agents] = make_env(
+                scenario.num_agents, render_mode=None, road=road
+            )
         env = envs[scenario.num_agents]
         for seed in range(seeds):
             for share_information in (False, True):
-                result = run_simulation(env, seed, scenario, share_information)
+                result = run_simulation(
+                    env, seed, scenario, share_information, calculate_metrics=True
+                )
                 rows.append(
                     {
                         "scenario": scenario.name,
@@ -144,6 +150,9 @@ def main() -> None:
         "--seeds", type=int, default=1, help="Seeds to run per scenario"
     )
     parser.add_argument(
+        "--road", choices=list(ROADS), default="straight", help="Road geometry"
+    )
+    parser.add_argument(
         "--csv",
         default="results.csv",
         help="Where the outcome of every episode is saved",
@@ -153,10 +162,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    save_blockage_visuals(args.seed, args.out)
+    save_blockage_visuals(args.seed, args.out, args.road)
 
     if args.scenarios:
-        results = pd.DataFrame(evaluate(load_scenarios(args.scenarios), args.seeds))
+        results = pd.DataFrame(evaluate(load_scenarios(args.scenarios), args.seeds, args.road))
         results.to_csv(args.csv, index=False)
         by_mode = results.groupby("sharing")
         summary = by_mode[

@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 import numpy as np
 
 from common import LANES, LANE_WIDTH, TARGET_SPEEDS
+from roads import ROADS
 
 # m/s; the platoon cruises at top speed, otherwise followers break formation to overtake the lead
 START_SPEED = float(TARGET_SPEEDS[-1])
@@ -40,21 +41,24 @@ def blockage_scenario(distance: float = 150.0) -> Scenario:
     return Scenario(name="blockage", static_obstacles=[(distance, 1), (distance, 2)])
 
 
-def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
+def random_scenario(
+    rng: np.random.Generator, name: str, lanes: int = LANES
+) -> Scenario:
     static_obstacles = []
     distance = rng.uniform(100.0, 150.0)
     for _ in range(int(rng.integers(1, 4))):
-        # every blockage leaves at least one lane open
-        blocked = rng.choice(LANES, size=int(rng.integers(1, LANES)), replace=False)
-        static_obstacles += [
-            (round(float(distance), 1), int(lane)) for lane in sorted(blocked)
-        ]
+        # every blockage leaves at least one lane open, so single-lane roads get none
+        if lanes > 1:
+            blocked = rng.choice(lanes, size=int(rng.integers(1, lanes)), replace=False)
+            static_obstacles += [
+                (round(float(distance), 1), int(lane)) for lane in sorted(blocked)
+            ]
         distance += rng.uniform(80.0, 150.0)
 
     animals = [
         (
             round(float(rng.uniform(100.0, distance)), 1),
-            round(float(rng.uniform(0.0, (LANES - 1) * LANE_WIDTH)), 1),
+            round(float(rng.uniform(0.0, (lanes - 1) * LANE_WIDTH)), 1),
             float(rng.integers(-5, 6)),
             float(rng.integers(-5, 6)),
         )
@@ -65,7 +69,7 @@ def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
         name=name,
         num_agents=int(rng.integers(2, 5)),
         spacing=round(float(rng.uniform(15.0, 40.0)), 1),
-        start_lane=int(rng.integers(LANES)),
+        start_lane=int(rng.integers(lanes)),
         static_obstacles=static_obstacles,
         animals=animals,
         goal_distance=round(float(distance), 1),
@@ -98,11 +102,14 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=50)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default="scenarios.json")
+    parser.add_argument("--road", choices=list(ROADS), default="straight")
     args = parser.parse_args()
 
     rng = np.random.default_rng(args.seed)
+    lanes = ROADS[args.road].lanes
     scenarios = [
-        random_scenario(rng, f"random_{args.seed}_{i}") for i in range(args.count)
+        random_scenario(rng, f"random_{args.seed}_{i}", lanes)
+        for i in range(args.count)
     ]
     save_scenarios(scenarios, args.out)
     print(f"Wrote {len(scenarios)} scenarios to {args.out}")

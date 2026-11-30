@@ -43,7 +43,7 @@ class POMCP:
     with the tree branching on actions and observation buckets.
     """
 
-    def __init__(self, env, rollout_policy, seed, config=None):
+    def __init__(self, env, rollout_policy, seed, config=None, lanes=LANES):
         """
             New POMCP instance.
 
@@ -60,6 +60,10 @@ class POMCP:
         self.env = env
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
+        self.lanes = lanes
+        self.actions = (
+            list(Action) if lanes > 1 else [Action.IDLE, Action.FASTER, Action.SLOWER]
+        ) # with a single lane, the planner only chooses speeds
 
         self.dt = (
             1.0 / env.unwrapped.config["policy_frequency"]
@@ -92,7 +96,7 @@ class POMCP:
             and depth < self.config["horizon"]
             and (not terminal or node == self.root)
         ):
-            node.expand(list(Action))
+            node.expand(self.actions)
 
         if not terminal:
             total_reward = self.evaluate(state, observation, total_reward, depth=depth)
@@ -148,9 +152,9 @@ class POMCP:
         ego[2] = TARGET_SPEEDS[speed_idx]
 
         # lane change
-        max_y = (LANES - 1) * LANE_WIDTH
+        max_y = (self.lanes - 1) * LANE_WIDTH
         lane = round(ego[1] / LANE_WIDTH)
-        target_lane = min(max(lane + d_lane, 0), LANES - 1)
+        target_lane = min(max(lane + d_lane, 0), self.lanes - 1)
         ego[3] = (target_lane - lane) * LANE_WIDTH / LANE_CHANGE_TIME
 
         crashed = False
@@ -180,7 +184,7 @@ class POMCP:
         dx = objects[:, 0] - ego[0]
         ahead = (dx > 0) & (dx < LOOKAHEAD_X)
         lane_of = np.rint(objects[:, 1] / LANE_WIDTH)
-        obs_bucket = tuple(bool(np.any(ahead & (lane_of == l))) for l in range(LANES))
+        obs_bucket = tuple(bool(np.any(ahead & (lane_of == l))) for l in range(self.lanes))
 
         # From gym env.step() -> observation, reward, terminal, truncated, _
         return obs_bucket, reward, crashed, False, {}
