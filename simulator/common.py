@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import IntEnum
 
+import numpy as np
+
 LANES = 3
 LANE_WIDTH = 4.0  # meters; highway-env StraightLane.DEFAULT_WIDTH
 TARGET_SPEEDS = [0, 5, 10, 15, 20, 25, 30]  # m/s; DiscreteMetaAction speed levels
@@ -17,6 +19,22 @@ class Action(IntEnum):
     LANE_RIGHT = 2
     FASTER = 3
     SLOWER = 4
+
+
+class DelayType(IntEnum):
+    NONE = 0        # No delay applied
+    UNIFORM = 1     # All observations are delayed for same number of timesteps
+    RANDOM = 2      # Random delay is applied
+    DISTANCE = 3    # Delay proportional to distance is applied
+
+
+@dataclass
+class Detection:
+    vehicle_id: int         # ID of the vehicle making the observations
+    object_ids: list[int]   # list of observed bodies (UUIDs)
+    obs_states: np.ndarray  # list of observations (indexes match with object_ids)
+    obs_stddevs: np.ndarray # stddevs of each observation (indexes match with object_ids)
+    timestamp: int          # simulation timestep the detection was made
 
 
 # action -> (speed index change (vx), lane change (vy))
@@ -76,3 +94,15 @@ def print_metric(metric: AgentMetrics, idx: int):
     print(f"\tidle: {metric.num_idle}")
     print(f"\tfaster: {metric.num_faster}")
     print(f"\tslower: {metric.num_slower}")
+
+
+def convert_to_delaytype(delay_type_str: str) -> DelayType:
+    if delay_type_str == "uniform":
+        return DelayType.UNIFORM
+    if delay_type_str == "random":
+        return DelayType.RANDOM
+    if delay_type_str == "distance":
+        return DelayType.DISTANCE
+
+    # incorrect strings default to 'none'
+    return DelayType.NONE

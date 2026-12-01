@@ -14,8 +14,7 @@ import json
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
-
-from common import LANES, LANE_WIDTH, TARGET_SPEEDS
+from common import LANE_WIDTH, LANES, TARGET_SPEEDS
 
 # m/s; the platoon cruises at top speed, otherwise followers break formation to overtake the lead
 START_SPEED = float(TARGET_SPEEDS[-1])

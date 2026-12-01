@@ -9,7 +9,6 @@ import numpy as np
 from belief import FactoredBelief, MotionModel
 from common import ACTION_EFFECTS, LANE_WIDTH, LANES, TARGET_SPEEDS, Action
 from motion import ConstantVelocityMotion
-from perception import REAR_CUTOFF
 
 logger = logging.getLogger(__name__)
 
@@ -130,8 +129,7 @@ class POMCP:
             if (i + 1) % 10 == 0:
                 logger.debug("{} / {}".format(i + 1, self.config["episodes"]))
             # Each episode starts from one draw of the world (history MCTS: s ~ b)
-            others = belief.sample()
-            others = others[others[:, 0] > ego[0] - REAR_CUTOFF]
+            others = belief.sample(ego)
             self.run((ego.copy(), others), None)
         return self.root.selection_rule()
 
