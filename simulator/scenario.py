@@ -30,7 +30,6 @@ class Scenario:
     start_lane: int = 1
     num_lanes: int = 3  # lanes on the road
     num_traffic_vehicles: int = 0  # other cars driving the same way
-    num_oncoming_vehicles: int = 0  # oncoming cars in the leftmost lane
     spawn_random_obstacles: bool = False
     # random obstacle spawning, used when spawn_random_obstacles is on
     max_static_obstacles: int = 3
@@ -44,11 +43,8 @@ class Scenario:
     static_obstacles: list[tuple[float, int]] = field(default_factory=list)
     # (metres ahead of the lead vehicle's start, y, vx, vy) at the moment the lead would arrive at START_SPEED
     animals: list[tuple[float, float, float, float]] = field(default_factory=list)
-    # (metres ahead of the lead vehicle's start, lane) of a stop-and-go car
-    stop_and_go_vehicle: tuple[float, int] | None = None
-    # the episode ends once every agent is this far past the lead vehicle's start;
-    # None ends it once every agent is past every obstacle
-    goal_distance: float | None = 300.0
+    # the episode ends once every agent is this far past the lead vehicle's start
+    goal_distance: float = 300.0
     max_timesteps: int = 60  # timesteps before the episode is abandoned
 
     def reward(self, ego: np.ndarray, prev_lane: int, crashed: bool) -> float:
@@ -80,18 +76,6 @@ def highway_scenario() -> Scenario:
         spawn_random_obstacles=True,
         goal_distance=math.inf,
         max_timesteps=1000,
-    )
-
-
-def stop_and_go_scenario() -> Scenario:
-    """Two lanes, a stop-and-go car ahead and oncoming traffic; ends once it is passed"""
-    return Scenario(
-        name="stopgo",
-        num_lanes=2,
-        num_oncoming_vehicles=3,
-        stop_and_go_vehicle=(80.0, 1),
-        goal_distance=None,
-        max_timesteps=300,
     )
 
 
@@ -141,9 +125,8 @@ def load_scenarios(path: str) -> list[Scenario]:
             # JSON stores tuples as lists
             s["static_obstacles"] = [tuple(o) for o in s["static_obstacles"]]
             s["animals"] = [tuple(a) for a in s["animals"]]
-            for key in ("obstacle_spawn_distance", "stop_and_go_vehicle"):
-                if s.get(key) is not None:
-                    s[key] = tuple(s[key])
+            if "obstacle_spawn_distance" in s:
+                s["obstacle_spawn_distance"] = tuple(s["obstacle_spawn_distance"])
             scenarios.append(Scenario(**s))
     return scenarios
 
