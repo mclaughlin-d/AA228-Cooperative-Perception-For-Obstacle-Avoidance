@@ -120,9 +120,7 @@ def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
                         "seed": seed,
                         "sharing": share_information,
                         "num_agents": scenario.num_agents,
-                        **summarize(
-                            result, simulation.episode_metrics[-1], scenario
-                        ),
+                        **summarize(result, simulation.episode_metrics[-1], scenario),
                     }
                 )
         print(f"Finished {scenario.name}", flush=True)

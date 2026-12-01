@@ -11,6 +11,7 @@ import numpy as np
 from common import (
     LANE_WIDTH,
     LANES,
+    STOP_AND_GO_ACCEL_FACTOR,
     TARGET_SPEEDS,
     AgentMetrics,
     add_action_to_metric,
@@ -193,7 +194,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                         float(x_velocity),
                         10,  # stop interval (timesteps between stops)
                         20,  # stop time (timesteps vehicle stops for)
-                        float(x_velocity) * 0.1,
+                        float(x_velocity) * STOP_AND_GO_ACCEL_FACTOR,
                     )
                 )
 
@@ -386,7 +387,7 @@ def run_simulation(
         if calculate_metrics:
             for i, v in enumerate(base_env.controlled_vehicles):
                 if metrics[i].reached_goal:
-                    continue # stop calculating metrics when the goal is reached
+                    continue  # stop calculating metrics when the goal is reached
                 add_action_to_metric(metrics[i], actions[i])
                 metrics[i].timesteps_driving += 1
                 metrics[i].crashed = result.crashed[i]
