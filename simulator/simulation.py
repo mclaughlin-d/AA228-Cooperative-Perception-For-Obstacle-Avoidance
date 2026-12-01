@@ -9,6 +9,7 @@ from typing import cast
 
 import gymnasium as gym
 import numpy as np
+from belief import FactoredBelief
 from common import (
     LANE_WIDTH,
     LANES,
@@ -25,9 +26,8 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.road.road import Road
 from highway_env.vehicle.kinematics import Vehicle
 from highway_env.vehicle.objects import Obstacle
-from obstacle import AnimalObstacle, StopAndGoObstacle
-from belief import FactoredBelief
 from motion import ConstantVelocityMotion
+from obstacle import AnimalObstacle, StopAndGoObstacle
 from perception import GaussianObservation, body_id, sense, share, true_state
 from scenario import START_SPEED, Scenario, blockage_scenario
 from solver import POMCP, Action, idle_biased_policy
