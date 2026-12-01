@@ -30,7 +30,6 @@ logger = logging.getLogger(__name__)
 
 # knobs for the simulation
 NUM_EPISODES = 2
-NUM_OTHER_VEHICLES = 0
 
 MAX_STATIC_OBSTACLES = 3
 MAX_DYNAMIC_OBSTACLES = 3
@@ -91,14 +90,14 @@ def make_env(scenario: Scenario, render_mode: str | None = "human") -> gym.Env:
                 0.5,
             ],
             "lanes_count": scenario.num_lanes,
-            "vehicles_count": NUM_OTHER_VEHICLES,
+            "vehicles_count": scenario.num_traffic_vehicles,
             "controlled_vehicles": scenario.num_agents,
             "offscreen_rendering": render_mode != "human",
             "observation": {
                 "type": "MultiAgentObservation",
                 "observation_config": {
                     "type": "Kinematics",
-                    "vehicles_count": NUM_OTHER_VEHICLES,
+                    "vehicles_count": scenario.num_traffic_vehicles,
                     # names the features used in observation
                     # here, we observe whether or not grid is occupied, as well as
                     # motion features (velocity and angle)
