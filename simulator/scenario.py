@@ -11,6 +11,7 @@ Generate a random test set with:
 
 import argparse
 import json
+import math
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
@@ -27,17 +28,63 @@ class Scenario:
     num_agents: int = 3
     spacing: float = 20.0  # metres between consecutive agents
     start_lane: int = 1
+    num_lanes: int = 3  # lanes on the road
+    num_traffic_vehicles: int = 0  # other cars driving the same way
+    num_oncoming_vehicles: int = 0  # oncoming cars in the leftmost lane
+    spawn_random_obstacles: bool = False
     # (metres ahead of the lead vehicle's start, lane)
     static_obstacles: list[tuple[float, int]] = field(default_factory=list)
     # (metres ahead of the lead vehicle's start, y, vx, vy) at the moment the lead would arrive at START_SPEED
     animals: list[tuple[float, float, float, float]] = field(default_factory=list)
-    # the episode ends once every agent is this far past the lead vehicle's start
-    goal_distance: float = 300.0
+    # (metres ahead of the lead vehicle's start, lane) of a stop-and-go car
+    stop_and_go_vehicle: tuple[float, int] | None = None
+    # the episode ends once every agent is this far past the lead vehicle's start;
+    # None ends it once every agent is past every obstacle
+    goal_distance: float | None = 300.0
+    max_timesteps: int = 60  # timesteps before the episode is abandoned
+
+    def reward(self, ego: np.ndarray, prev_lane: int, crashed: bool) -> float:
+        """
+        The planner's reward for one imagined step.
+
+        ego: this vehicle's [x, y, vx, vy] after the step
+        prev_lane: its lane before the step
+        crashed: whether the step crashed
+        """
+        if crashed:
+            return -20.0
+        lane = round(ego[1] / LANE_WIDTH)
+        slow_penalty = -0.5 if ego[2] < 10 else 0.0
+        speed_reward = ego[2] / TARGET_SPEEDS[-1]
+        lane_change_reward = -0.1 * abs(lane - prev_lane)
+        return float(slow_penalty + speed_reward + lane_change_reward)
 
 
 def blockage_scenario(distance: float = 150.0) -> Scenario:
     """The platoon's lane and the lane to its right are blocked, so every agent has to move left"""
     return Scenario(name="blockage", static_obstacles=[(distance, 1), (distance, 2)])
+
+
+def highway_scenario() -> Scenario:
+    """One-way highway where random obstacles keep appearing ahead; runs until max_timesteps"""
+    return Scenario(
+        name="highway",
+        spawn_random_obstacles=True,
+        goal_distance=math.inf,
+        max_timesteps=1000,
+    )
+
+
+def stop_and_go_scenario() -> Scenario:
+    """Two lanes, a stop-and-go car ahead and oncoming traffic; ends once it is passed"""
+    return Scenario(
+        name="stopgo",
+        num_lanes=2,
+        num_oncoming_vehicles=3,
+        stop_and_go_vehicle=(80.0, 1),
+        goal_distance=None,
+        max_timesteps=300,
+    )
 
 
 def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
@@ -85,6 +132,11 @@ def load_scenarios(path: str) -> list[Scenario]:
                     **s,
                     "static_obstacles": [tuple(o) for o in s["static_obstacles"]],
                     "animals": [tuple(a) for a in s["animals"]],
+                    "stop_and_go_vehicle": (
+                        tuple(s["stop_and_go_vehicle"])
+                        if s.get("stop_and_go_vehicle")
+                        else None
+                    ),
                 }
             )
             for s in json.load(f)

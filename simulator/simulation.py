@@ -1,9 +1,8 @@
 import argparse
 import copy
 import logging
-import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import cast
 
 import gymnasium as gym
@@ -25,15 +24,13 @@ from obstacle import AnimalObstacle, StopAndGoObstacle
 from belief import FactoredBelief
 from motion import ConstantVelocityMotion
 from perception import GaussianObservation, body_id, sense, share, true_state
-from scenario import START_SPEED, Scenario, blockage_scenario
+from scenario import START_SPEED, Scenario, blockage_scenario, highway_scenario
 from solver import POMCP, Action, idle_biased_policy
 
 logger = logging.getLogger(__name__)
 
 # knobs for the simulation
 NUM_EPISODES = 2
-NUM_STEPS = 1000
-SCENARIO_TIME_LIMIT = 60  # timesteps before a scenario episode is abandoned
 NUM_OTHER_VEHICLES = 0
 
 MAX_STATIC_OBSTACLES = 3
@@ -289,7 +286,7 @@ def record_state(env: gym.Env, result: EpisodeResult) -> None:
 def run_simulation(
     env: gym.Env,
     seed: int,
-    scenario: Scenario | None = None,
+    scenario: Scenario,
     share_information: bool = False,
     calculate_metrics: bool = False,
 ) -> EpisodeResult:
@@ -297,13 +294,7 @@ def run_simulation(
     base_env = cast(AbstractEnv, env.unwrapped)
     rng = np.random.default_rng(seed)
 
-    if scenario is None:
-        place_agents_together(base_env)
-        goal_x = math.inf
-        max_steps = NUM_STEPS
-    else:
-        goal_x = setup_scenario(base_env, scenario, rng)
-        max_steps = SCENARIO_TIME_LIMIT
+    goal_x = setup_scenario(base_env, scenario, rng)
     simulation_terminated = False
     timestep = 0
 
@@ -342,10 +333,13 @@ def run_simulation(
     record_state(env, result)
 
     while not simulation_terminated:
-        if scenario is None:
+        if scenario.spawn_random_obstacles:
             cleanup_obstacles(base_env)
 
-        if scenario is None and timestep % RESPAWN_EVERY_N_TIMESTEPS == 0:
+        if (
+            scenario.spawn_random_obstacles
+            and timestep % RESPAWN_EVERY_N_TIMESTEPS == 0
+        ):
             add_obstacles(base_env, rng)
 
         detections = sense(base_env, sensor, rng)
@@ -400,7 +394,7 @@ def run_simulation(
         if (
             any(v.crashed for v in base_env.controlled_vehicles)
             or all(result.reached_goal)
-            or timestep >= max_steps
+            or timestep >= scenario.max_timesteps
         ):
             simulation_terminated = True
             print("SIMULATION TERMINATED")
@@ -459,9 +453,11 @@ def main() -> None:
     )
 
     args = parser.parse_args()
-    scenario = blockage_scenario() if args.blockage else None
-    num_agents = scenario.num_agents if scenario else args.controlled_vehicles
-    env = make_env(controlled_vehicles=num_agents)
+    if args.blockage:
+        scenario = blockage_scenario()
+    else:
+        scenario = replace(highway_scenario(), num_agents=args.controlled_vehicles)
+    env = make_env(controlled_vehicles=scenario.num_agents)
     seed = args.seed
     print(f"Starting base {seed=}")
 
