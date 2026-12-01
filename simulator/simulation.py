@@ -56,6 +56,14 @@ UNIFORM_DELAY_TICKS = 1  # UNIFORM: delay by this many ticks TODO make command-l
 MAX_RANDOM_DELAY_TICKS = 3  # RANDOM: delay is drawn from {0, ..., this}
 METERS_PER_DELAY_TICK = 25.0  # DISTANCE: +1 tick of delay per this many metres apart
 
+# Stream labels: each source of randomness gets its own generator, default_rng([seed, label]),
+# so streams are independent of each other and of neighbouring seeds (unlike seed + k).
+# The world generator is default_rng(seed) itself. Changing a label changes that stream.
+RNG_COMMS = 1  # packet delays
+RNG_BELIEF = 2  # particle filters
+RNG_PLANNER = 3  # POMCP rollouts
+RNG_SENSOR = 4  # detection and self-report noise
+
 episode_metrics = []
 
 # Receiver vehicle ID (index in list of controlled vehicles) -> queue of
@@ -396,7 +404,11 @@ def run_simulation(
 ) -> EpisodeResult:
     observations, info = env.reset(seed=seed)
     base_env = cast(AbstractEnv, env.unwrapped)
+    # world: scenario setup, obstacle spawning, animal motion. Kept apart from sensor
+    # noise, whose draw count depends on what the agents see (and so on their actions),
+    # so the world stays the same with and without sharing.
     rng = np.random.default_rng(seed)
+    sensor_rng = np.random.default_rng([seed, RNG_SENSOR])
 
     if scenario is None:
         place_agents_together(base_env)
@@ -410,7 +422,7 @@ def run_simulation(
 
     reset_comms(len(base_env.controlled_vehicles))
     # separate generator, so delay sampling doesn't shift the sensor-noise sequence
-    comms_rng = np.random.default_rng([seed, 1])
+    comms_rng = np.random.default_rng([seed, RNG_COMMS])
 
     # Track whether any vehicles are stuck, and if so, end the simulation
     # each list item is the last x position, and the number of steps since update
@@ -427,18 +439,21 @@ def run_simulation(
     planner = POMCP(
         env=env,
         rollout_policy=idle_biased_policy,
-        seed=seed,
+        seed=[seed, RNG_PLANNER],
     )
 
     agents = base_env.controlled_vehicles
 
     sensor = GaussianObservation()
 
-    # One belief per agent, kept across timesteps. Its own rng, so the world
-    # (sensor noise, spawning) is identical with and without sharing.
-    belief_rng = np.random.default_rng(seed + 1)
+    # One belief per agent, kept across timesteps. Its own rng, so belief sampling
+    # doesn't shift the world or sensor streams.
+    belief_rng = np.random.default_rng([seed, RNG_BELIEF])
     beliefs = [
-        FactoredBelief(ConstantVelocityMotion(), sensor, belief_rng) for _ in agents
+        FactoredBelief(
+            ConstantVelocityMotion(), sensor, belief_rng, owner_id=body_id(v)
+        )
+        for v in agents
     ]
 
     result = EpisodeResult(
@@ -453,7 +468,7 @@ def run_simulation(
         if scenario is None and timestep % RESPAWN_EVERY_N_TIMESTEPS == 0:
             add_obstacles(base_env, rng)
 
-        detections = sense(base_env, sensor, rng, timestep)
+        detections = sense(base_env, sensor, sensor_rng, timestep)
         if share_information:
             enqueue_observations(detections, timestep, delay_type, agents, comms_rng)
             # share() fuses a view for every agent; receiver j keeps entry j

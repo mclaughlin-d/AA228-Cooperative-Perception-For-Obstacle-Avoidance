@@ -124,6 +124,7 @@ class FactoredBelief:
         motion: MotionModel,
         observation: ObservationModel,
         rng: np.random.Generator,
+        owner_id: int | None = None,
         n_particles: int = N_PARTICLES,
         inject_fraction: float = INJECT_FRACTION,
         max_misses: int = 20,
@@ -131,12 +132,15 @@ class FactoredBelief:
         """
         motion, observation: the models every object's filter uses
         rng: shared by every filter, so runs are reproducible from the seed
+        owner_id: body_id of the agent holding this belief. Its own row in a detection
+            (its self-report) is skipped, so it never tracks itself as an obstacle
         n_particles, inject_fraction: settings for every object's filter
         max_misses: consecutive timesteps without a detection before a track is dropped
         """
         self.motion = motion
         self.observation = observation
         self.rng = rng
+        self.owner_id = owner_id
         self.n_particles = n_particles
         self.inject_fraction = inject_fraction
         self.max_misses = max_misses
@@ -156,6 +160,8 @@ class FactoredBelief:
         for index, z, sigma in zip(
             detection.object_ids, detection.obs_states, detection.obs_stddevs
         ):
+            if index == self.owner_id:
+                continue
             if index in self.tracks:
                 self.tracks[index].filter.update(z, sigma)
                 self.tracks[index].misses = 0

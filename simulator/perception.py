@@ -17,6 +17,9 @@ ACCELERATION_NOISE = 2.0 # TODO: tune this value?
 # belief setting, not sensor: floor on the std dev of [x, y, vx, vy] the belief scores
 # detections with
 MIN_SIGMA = np.array([0.1, 0.1, 0.5, 0.5])
+# std dev of an agent's estimate of its own [x, y, vx, vy] (GPS/odometry). Must be > 0:
+# share() fuses self-reports by inverse variance
+SELF_STATE_STDDEV = np.array([0.05, 0.05, 0.01, 0.01])
 
 _next_body_id = itertools.count()
 
@@ -155,6 +158,13 @@ def sense(
             object_ids.append(body_id(body))
             obs_states.append(z)
             obs_stddevs.append(sigma)
+
+        # Self-report: teammates learn this agent's state only through (possibly delayed)
+        # packets. The agent's own belief skips this row (FactoredBelief.owner_id).
+        object_ids.append(body_id(agent))
+        obs_states.append(true_state(agent) + rng.normal(0.0, SELF_STATE_STDDEV))
+        obs_stddevs.append(SELF_STATE_STDDEV)
+
         all_detections.append(
             Detection(
                 vehicle_id=vehicle_id,
@@ -221,12 +231,9 @@ def share(
 
         fused[obj_id] = sensor.fuse(list(zip(states, sigmas)))
 
-    # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
-    # interesting phenomenon to study in the report. We could also still model
-    # uncertainty in the agent's by combining them with the detections from other agents.
-    for agent, uid in zip(env.controlled_vehicles, agent_ids):
-        fused[uid] = (true_state(agent), np.zeros(4))
-
+    # Teammates' states come from their self-reports (see sense()), aged and fused above
+    # like any other report, so delay applies to them too. Each agent's own entry is
+    # dropped below: the planner gets its exact state separately.
     shared = []
     for vehicle_id, own_uid in enumerate(agent_ids):
         ids = [i for i in fused if i != own_uid]
