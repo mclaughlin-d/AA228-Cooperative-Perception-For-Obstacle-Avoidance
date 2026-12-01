@@ -3,7 +3,7 @@ Adapted from https://github.com/eleurent/rl-agents/blob/master/rl_agents/agents/
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import numpy as np
 from belief import FactoredBelief, MotionModel
@@ -19,8 +19,6 @@ SUBSTEPS = 5
 CRASH_DX = 5.0
 CRASH_DY = 2.0
 LOOKAHEAD_X = 30.0
-
-CRASH_REWARD = -20
 
 
 def uniform_policy(state, observation):
@@ -40,13 +38,21 @@ class POMCP:
     """
 
     def __init__(
-        self, env, rollout_policy, seed, config=None, motion: MotionModel | None = None
+        self,
+        env,
+        rollout_policy,
+        seed,
+        reward: Callable[[np.ndarray, int, bool], float],
+        config=None,
+        motion: MotionModel | None = None,
     ):
         """
             New POMCP instance.
 
         :param config: the mcts configuration. Use default if None.
         :param rollout_policy: the rollout policy used to estimate the value of a leaf node
+        :param reward: reward(ego after the step, lane before the step, crashed) of one
+            imagined step; the scenario's reward
         :param motion: how other objects move during planning. Default: the beliefs'
             constant-velocity model without noise, so rollouts stay deterministic
         """
@@ -60,6 +66,7 @@ class POMCP:
         self.env = env
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
+        self.reward = reward
         self.motion = (
             motion if motion is not None else ConstantVelocityMotion(np.zeros(4))
         )
@@ -177,14 +184,7 @@ class POMCP:
         ego[1] = np.clip(round(ego[1] / LANE_WIDTH) * LANE_WIDTH, 0.0, max_y)
         ego[3] = 0.0
 
-        # compute reward
-        if crashed:
-            reward = CRASH_REWARD
-        else:
-            slow_penalty = -0.5 if ego[2] < 10 else 0.0
-            speed_reward = ego[2] / TARGET_SPEEDS[-1]
-            lane_change_reward = -0.1 * abs(target_lane - lane)
-            reward = float(slow_penalty + speed_reward + lane_change_reward)
+        reward = self.reward(ego, lane, crashed)
 
         # observation bucket: is each lane blocked within LOOKAHEAD_X ahead?
         dx = objects[:, 0] - ego[0]

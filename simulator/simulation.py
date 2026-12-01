@@ -314,6 +314,7 @@ def run_simulation(
         env=env,
         rollout_policy=idle_biased_policy,
         seed=seed,
+        reward=scenario.reward,
     )
 
     agents = base_env.controlled_vehicles
