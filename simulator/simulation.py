@@ -9,7 +9,6 @@ import gymnasium as gym
 import numpy as np
 from common import (
     LANE_WIDTH,
-    LANES,
     STOP_AND_GO_ACCEL_FACTOR,
     TARGET_SPEEDS,
     AgentMetrics,
@@ -59,12 +58,13 @@ def place_agents_together(
     start_lane: int | None = None,
 ) -> None:
     road = cast(Road, base_env.road)
+    lanes = base_env.config["lanes_count"]
     agents = base_env.controlled_vehicles
     x0 = float(agents[0].position[0])
     lane0 = int(agents[0].lane_index[2]) if start_lane is None else start_lane
 
     for i, v in enumerate(agents):
-        lane_id = lane0 if same_lane else (lane0 + i) % LANES
+        lane_id = lane0 if same_lane else (lane0 + i) % lanes
         index = ("0", "1", lane_id)
         lane = road.network.get_lane(index)
         v.position = np.array(lane.position(x0 - i * spacing, 0.0), dtype=float)
@@ -79,9 +79,7 @@ def place_agents_together(
     road.objects[:] = [o for o in road.objects if keep(o)]
 
 
-def make_env(
-    controlled_vehicles: int = 1, render_mode: str | None = "human"
-) -> gym.Env:
+def make_env(scenario: Scenario, render_mode: str | None = "human") -> gym.Env:
     env = gym.make(
         "highway-v0",
         config={
@@ -92,9 +90,9 @@ def make_env(
                 0.15,
                 0.5,
             ],
-            "lanes_count": LANES,
+            "lanes_count": scenario.num_lanes,
             "vehicles_count": NUM_OTHER_VEHICLES,
-            "controlled_vehicles": controlled_vehicles,
+            "controlled_vehicles": scenario.num_agents,
             "offscreen_rendering": render_mode != "human",
             "observation": {
                 "type": "MultiAgentObservation",
@@ -142,6 +140,7 @@ def get_live_dynamic_obstacles(road: Road) -> int:
 
 def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
     road = cast(Road, env.road)
+    lanes = env.config["lanes_count"]
     base_vehicle_x = float(env.controlled_vehicles[0].position[0])
 
     available_static = MAX_STATIC_OBSTACLES - get_live_static_obstacles(road)
@@ -153,7 +152,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
         logger.debug(f"{available_static=}")
         logger.debug(f"get_live_static_obstacles={get_live_static_obstacles(road)}")
         for _ in range(int(rng.integers(1, available_static + 1))):
-            lane = road.network.get_lane(("0", "1", int(rng.integers(LANES))))
+            lane = road.network.get_lane(("0", "1", int(rng.integers(lanes))))
             road.objects.append(
                 Obstacle(road, lane.position(base_vehicle_x + rng.uniform(100, 300), 0))
             )
@@ -172,7 +171,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                         road,
                         [
                             base_vehicle_x + rng.uniform(100, 300),
-                            rng.uniform(0.0, (LANES - 1) * LANE_WIDTH),
+                            rng.uniform(0.0, (lanes - 1) * LANE_WIDTH),
                         ],  # TODO: best way to generate starting posn?
                         float(rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL)),
                         float(rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL)),
@@ -181,7 +180,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                 )
             else:
                 lane = road.network.get_lane(
-                    ("0", "1", LANES - 1)
+                    ("0", "1", lanes - 1)
                 )  # must be in rightmost lane
                 x_velocity = rng.integers(TARGET_SPEEDS[-1] * 0.7, TARGET_SPEEDS[-1])
                 road.vehicles.append(
@@ -458,7 +457,7 @@ def main() -> None:
         scenario = blockage_scenario()
     else:
         scenario = replace(highway_scenario(), num_agents=args.controlled_vehicles)
-    env = make_env(controlled_vehicles=scenario.num_agents)
+    env = make_env(scenario)
     seed = args.seed
     print(f"Starting base {seed=}")
 

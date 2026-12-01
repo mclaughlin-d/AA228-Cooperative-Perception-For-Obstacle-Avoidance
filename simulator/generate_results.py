@@ -33,7 +33,7 @@ LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 def run_blockage(seed: int) -> dict[bool, EpisodeResult]:
     scenario = blockage_scenario()
-    env = make_env(scenario.num_agents, render_mode="rgb_array")
+    env = make_env(scenario, render_mode="rgb_array")
     results = {
         sharing: run_simulation(env, seed, scenario, share_information=sharing)
         for sharing, _ in MODES
@@ -105,12 +105,13 @@ def summarize(
 
 
 def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
-    envs: dict[int, gym.Env] = {}
+    envs: dict[tuple[int, int], gym.Env] = {}
     rows = []
     for scenario in scenarios:
-        if scenario.num_agents not in envs:
-            envs[scenario.num_agents] = make_env(scenario.num_agents, render_mode=None)
-        env = envs[scenario.num_agents]
+        key = (scenario.num_agents, scenario.num_lanes)
+        if key not in envs:
+            envs[key] = make_env(scenario, render_mode=None)
+        env = envs[key]
         for seed in range(seeds):
             for share_information in (False, True):
                 result = run_simulation(env, seed, scenario, share_information)

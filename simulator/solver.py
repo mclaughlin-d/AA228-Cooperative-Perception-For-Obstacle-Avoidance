@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 from belief import FactoredBelief, MotionModel
-from common import ACTION_EFFECTS, LANE_WIDTH, LANES, TARGET_SPEEDS, Action
+from common import ACTION_EFFECTS, LANE_WIDTH, TARGET_SPEEDS, Action
 from motion import ConstantVelocityMotion
 from perception import REAR_CUTOFF
 
@@ -67,6 +67,7 @@ class POMCP:
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
         self.reward = reward
+        self.lanes = env.unwrapped.config["lanes_count"]
         self.motion = (
             motion if motion is not None else ConstantVelocityMotion(np.zeros(4))
         )
@@ -162,9 +163,9 @@ class POMCP:
         ego[2] = TARGET_SPEEDS[speed_idx]
 
         # lane change
-        max_y = (LANES - 1) * LANE_WIDTH
+        max_y = (self.lanes - 1) * LANE_WIDTH
         lane = round(ego[1] / LANE_WIDTH)
-        target_lane = min(max(lane + d_lane, 0), LANES - 1)
+        target_lane = min(max(lane + d_lane, 0), self.lanes - 1)
         ego[3] = (target_lane - lane) * LANE_WIDTH / LANE_CHANGE_TIME
 
         crashed = False
@@ -190,7 +191,7 @@ class POMCP:
         dx = objects[:, 0] - ego[0]
         ahead = (dx > 0) & (dx < LOOKAHEAD_X)
         lane_of = np.rint(objects[:, 1] / LANE_WIDTH)
-        obs_bucket = tuple(bool(np.any(ahead & (lane_of == l))) for l in range(LANES))
+        obs_bucket = tuple(bool(np.any(ahead & (lane_of == l))) for l in range(self.lanes))
 
         # From gym env.step() -> observation, reward, terminal, truncated, _
         return obs_bucket, reward, crashed, False, {}
