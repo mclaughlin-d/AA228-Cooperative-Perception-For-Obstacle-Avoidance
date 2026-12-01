@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
-from common import LANES, LANE_WIDTH, TARGET_SPEEDS
+from common import LANE_WIDTH, TARGET_SPEEDS
 
 # m/s; the platoon cruises at top speed, otherwise followers break formation to overtake the lead
 START_SPEED = float(TARGET_SPEEDS[-1])
@@ -96,11 +96,12 @@ def stop_and_go_scenario() -> Scenario:
 
 
 def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
+    lanes = Scenario.num_lanes
     static_obstacles = []
     distance = rng.uniform(100.0, 150.0)
     for _ in range(int(rng.integers(1, 4))):
         # every blockage leaves at least one lane open
-        blocked = rng.choice(LANES, size=int(rng.integers(1, LANES)), replace=False)
+        blocked = rng.choice(lanes, size=int(rng.integers(1, lanes)), replace=False)
         static_obstacles += [
             (round(float(distance), 1), int(lane)) for lane in sorted(blocked)
         ]
@@ -109,7 +110,7 @@ def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
     animals = [
         (
             round(float(rng.uniform(100.0, distance)), 1),
-            round(float(rng.uniform(0.0, (LANES - 1) * LANE_WIDTH)), 1),
+            round(float(rng.uniform(0.0, (lanes - 1) * LANE_WIDTH)), 1),
             float(rng.integers(-5, 6)),
             float(rng.integers(-5, 6)),
         )
@@ -120,7 +121,7 @@ def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
         name=name,
         num_agents=int(rng.integers(2, 5)),
         spacing=round(float(rng.uniform(15.0, 40.0)), 1),
-        start_lane=int(rng.integers(LANES)),
+        start_lane=int(rng.integers(lanes)),
         static_obstacles=static_obstacles,
         animals=animals,
         goal_distance=round(float(distance), 1),
@@ -133,25 +134,18 @@ def save_scenarios(scenarios: list[Scenario], path: str) -> None:
 
 
 def load_scenarios(path: str) -> list[Scenario]:
+    """Fields missing from the file (older test sets) take their Scenario defaults"""
+    scenarios = []
     with open(path) as f:
-        return [
-            Scenario(
-                **{
-                    **s,
-                    "static_obstacles": [tuple(o) for o in s["static_obstacles"]],
-                    "animals": [tuple(a) for a in s["animals"]],
-                    "obstacle_spawn_distance": tuple(
-                        s.get("obstacle_spawn_distance", (100.0, 300.0))
-                    ),
-                    "stop_and_go_vehicle": (
-                        tuple(s["stop_and_go_vehicle"])
-                        if s.get("stop_and_go_vehicle")
-                        else None
-                    ),
-                }
-            )
-            for s in json.load(f)
-        ]
+        for s in json.load(f):
+            # JSON stores tuples as lists
+            s["static_obstacles"] = [tuple(o) for o in s["static_obstacles"]]
+            s["animals"] = [tuple(a) for a in s["animals"]]
+            for key in ("obstacle_spawn_distance", "stop_and_go_vehicle"):
+                if s.get(key) is not None:
+                    s[key] = tuple(s[key])
+            scenarios.append(Scenario(**s))
+    return scenarios
 
 
 def main() -> None:

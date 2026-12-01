@@ -43,21 +43,15 @@ episode_metrics = []
 # By default, the agents are placed far apart in the simulation when multiple agents are used
 # this function moves them closer together, so it more closely resembles our desired "fleet"
 def place_agents_together(
-    base_env: AbstractEnv,
-    spacing: float = 20.0,
-    same_lane: bool = True,
-    clear: float = 30.0,
-    start_lane: int | None = None,
+    base_env: AbstractEnv, scenario: Scenario, clear: float = 30.0
 ) -> None:
     road = cast(Road, base_env.road)
-    lanes = base_env.config["lanes_count"]
     agents = base_env.controlled_vehicles
+    spacing = scenario.spacing
     x0 = float(agents[0].position[0])
-    lane0 = int(agents[0].lane_index[2]) if start_lane is None else start_lane
 
     for i, v in enumerate(agents):
-        lane_id = lane0 if same_lane else (lane0 + i) % lanes
-        index = ("0", "1", lane_id)
+        index = ("0", "1", scenario.start_lane)
         lane = road.network.get_lane(index)
         v.position = np.array(lane.position(x0 - i * spacing, 0.0), dtype=float)
         v.heading = lane.heading_at(x0 - i * spacing)
@@ -134,7 +128,7 @@ def add_obstacles(
     env: AbstractEnv, scenario: Scenario, rng: np.random.Generator
 ) -> None:
     road = cast(Road, env.road)
-    lanes = env.config["lanes_count"]
+    lanes = scenario.num_lanes
     base_vehicle_x = float(env.controlled_vehicles[0].position[0])
 
     available_static = scenario.max_static_obstacles - get_live_static_obstacles(road)
@@ -233,7 +227,7 @@ def setup_scenario(
     env: AbstractEnv, scenario: Scenario, rng: np.random.Generator
 ) -> float:
     """Places the platoon and the scenario's obstacles, returns the x position of the goal line"""
-    place_agents_together(env, spacing=scenario.spacing, start_lane=scenario.start_lane)
+    place_agents_together(env, scenario)
     road = cast(Road, env.road)
     for v in env.controlled_vehicles:
         v.speed = v.target_speed = START_SPEED
