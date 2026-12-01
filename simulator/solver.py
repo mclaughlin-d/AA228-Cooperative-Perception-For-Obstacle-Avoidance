@@ -6,7 +6,10 @@ import logging
 from collections.abc import Sequence
 
 import numpy as np
+from belief import FactoredBelief, MotionModel
 from common import ACTION_EFFECTS, LANE_WIDTH, LANES, TARGET_SPEEDS, Action
+from motion import ConstantVelocityMotion
+from perception import REAR_CUTOFF
 
 logger = logging.getLogger(__name__)
 
@@ -18,13 +21,6 @@ CRASH_DY = 2.0
 LOOKAHEAD_X = 30.0
 
 CRASH_REWARD = -20
-
-
-def observation_to_particle(obs: np.ndarray, noise, rng: np.random.Generator):
-    ego = obs[0, 1:5].astype(float).copy()  # this vehicle: x, y, vx, vy
-    others = obs[1:][obs[1:, 0] > 0.5][:, 1:5].astype(float)  # rows with presence > 0.5
-    others = others + rng.normal(0.0, noise, size=others.shape)
-    return ego, others
 
 
 def uniform_policy(state, observation):
@@ -43,12 +39,16 @@ class POMCP:
     with the tree branching on actions and observation buckets.
     """
 
-    def __init__(self, env, rollout_policy, seed, config=None):
+    def __init__(
+        self, env, rollout_policy, seed, config=None, motion: MotionModel | None = None
+    ):
         """
             New POMCP instance.
 
         :param config: the mcts configuration. Use default if None.
         :param rollout_policy: the rollout policy used to estimate the value of a leaf node
+        :param motion: how other objects move during planning. Default: the beliefs'
+            constant-velocity model without noise, so rollouts stay deterministic
         """
         self.config = {
             "episodes": 100,
@@ -60,6 +60,9 @@ class POMCP:
         self.env = env
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
+        self.motion = (
+            motion if motion is not None else ConstantVelocityMotion(np.zeros(4))
+        )
 
         self.dt = (
             1.0 / env.unwrapped.config["policy_frequency"]
@@ -117,15 +120,19 @@ class POMCP:
                 break
         return total_reward
 
-    def plan(self, observation, observation_noise) -> Action:
+    def plan(self, ego: np.ndarray, belief: FactoredBelief) -> Action:
+        """
+        ego: this vehicle's own [x, y, vx, vy], known exactly
+        belief: this vehicle's belief about every other object
+        """
         self.reset()
         for i in range(self.config["episodes"]):
             if (i + 1) % 10 == 0:
                 logger.debug("{} / {}".format(i + 1, self.config["episodes"]))
-            particle = observation_to_particle(
-                observation, observation_noise, self.np_random
-            )
-            self.run(particle, None)
+            # Each episode starts from one draw of the world (history MCTS: s ~ b)
+            others = belief.sample()
+            others = others[others[:, 0] > ego[0] - REAR_CUTOFF]
+            self.run((ego.copy(), others), None)
         return self.root.selection_rule()
 
     def step(self, state, action: Action):
@@ -156,7 +163,10 @@ class POMCP:
         crashed = False
         for _ in range(SUBSTEPS):
             ego[0:2] += ego[2:4] * self.dt / SUBSTEPS
-            objects[:, 0:2] += objects[:, 2:4] * self.dt / SUBSTEPS
+            # in place: state holds this array
+            objects[:] = self.motion.propagate(
+                objects, self.dt / SUBSTEPS, self.np_random
+            )
             dx = objects[:, 0] - ego[0]
             dy = objects[:, 1] - ego[1]
             if np.any((np.abs(dx) < CRASH_DX) & (np.abs(dy) < CRASH_DY)):

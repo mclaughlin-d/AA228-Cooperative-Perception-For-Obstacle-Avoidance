@@ -11,6 +11,7 @@ import numpy as np
 from common import (
     LANE_WIDTH,
     LANES,
+    STOP_AND_GO_ACCEL_FACTOR,
     TARGET_SPEEDS,
     AgentMetrics,
     add_action_to_metric,
@@ -20,9 +21,10 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.road.road import Road
 from highway_env.vehicle.kinematics import Vehicle
 from highway_env.vehicle.objects import Obstacle
-from matplotlib import pyplot as plt
 from obstacle import AnimalObstacle, StopAndGoObstacle
-from perception import sense, share, to_observation
+from belief import FactoredBelief
+from motion import ConstantVelocityMotion
+from perception import GaussianObservation, body_id, sense, share, true_state
 from scenario import START_SPEED, Scenario, blockage_scenario
 from solver import POMCP, Action, idle_biased_policy
 
@@ -192,7 +194,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                         float(x_velocity),
                         10,  # stop interval (timesteps between stops)
                         20,  # stop time (timesteps vehicle stops for)
-                        float(x_velocity) * 0.1,
+                        float(x_velocity) * STOP_AND_GO_ACCEL_FACTOR,
                     )
                 )
 
@@ -324,6 +326,16 @@ def run_simulation(
     )
 
     agents = base_env.controlled_vehicles
+
+    sensor = GaussianObservation()
+
+    # One belief per agent, kept across timesteps. Its own rng, so the world
+    # (sensor noise, spawning) is identical with and without sharing.
+    belief_rng = np.random.default_rng(seed + 1)
+    beliefs = [
+        FactoredBelief(ConstantVelocityMotion(), sensor, belief_rng) for _ in agents
+    ]
+
     result = EpisodeResult(
         crashed=[False] * len(agents), reached_goal=[False] * len(agents)
     )
@@ -336,13 +348,16 @@ def run_simulation(
         if scenario is None and timestep % RESPAWN_EVERY_N_TIMESTEPS == 0:
             add_obstacles(base_env, rng)
 
-        detections = sense(base_env, rng)
+        detections = sense(base_env, sensor, rng)
         if share_information:
-            detections = share(base_env, detections)
-        noisy_obs = [to_observation(v, d) for v, d in zip(agents, detections)]
+            detections = share(base_env, sensor, detections)
+        road = cast(Road, base_env.road)
+        truth = {body_id(b): true_state(b) for b in road.vehicles + road.objects}
+        for i, (belief, d) in enumerate(zip(beliefs, detections)):
+            belief.update(d, planner.dt)
+            belief.log_state(f"t={timestep} car{i}", truth, d)
         actions = tuple(
-            planner.plan(*noisy_obs[i])
-            for i in range(len(base_env.controlled_vehicles))
+            planner.plan(true_state(v), belief) for v, belief in zip(agents, beliefs)
         )
 
         for i, v in enumerate(base_env.controlled_vehicles):
@@ -372,7 +387,7 @@ def run_simulation(
         if calculate_metrics:
             for i, v in enumerate(base_env.controlled_vehicles):
                 if metrics[i].reached_goal:
-                    continue # stop calculating metrics when the goal is reached
+                    continue  # stop calculating metrics when the goal is reached
                 add_action_to_metric(metrics[i], actions[i])
                 metrics[i].timesteps_driving += 1
                 metrics[i].crashed = result.crashed[i]
