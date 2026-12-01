@@ -352,10 +352,11 @@ def dequeue_observations(
     """
     Delivers every packet due by this timestep and returns what the receiver knows:
     one Detection per agent, ordered by vehicle_id. The receiver's own entry is its
-    fresh detection, each teammate's is the newest packet received from them so far
-    (possibly stale), or an empty Detection if nothing has arrived yet.
+    fresh detection, each teammate's is their newest packet if it arrived this timestep,
+    or an empty Detection otherwise, so the belief never counts the same packet twice.
     """
     latest = latest_received[receiver]
+    fresh: set[int] = set()
     pending: deque[tuple[int, Detection]] = deque()
     for deliver_at, packet in packet_queues[receiver]:
         if deliver_at > timestep:
@@ -365,13 +366,14 @@ def dequeue_observations(
         sender = packet.vehicle_id
         if sender not in latest or packet.timestamp > latest[sender].timestamp:
             latest[sender] = packet
+            fresh.add(sender)
     packet_queues[receiver] = pending
 
     available = []
     for sender in range(len(packet_queues)):
         if sender == receiver:
             available.append(own_detection)
-        elif sender in latest:
+        elif sender in fresh:
             available.append(latest[sender])
         else:
             available.append(
