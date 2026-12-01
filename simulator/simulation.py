@@ -31,17 +31,10 @@ logger = logging.getLogger(__name__)
 # knobs for the simulation
 NUM_EPISODES = 2
 
-MAX_STATIC_OBSTACLES = 3
-MAX_DYNAMIC_OBSTACLES = 3
-
-RESPAWN_EVERY_N_TIMESTEPS = 10
 OFF_SCREEN_X_DISTANCE: int = 50
 OFF_SCREEN_Y_DISTANCE: int = 10
 
 MAX_TIMESTEPS_STUCK = 20
-
-MAX_ANIMAL_X_VEL = 5
-MAX_ANIMAL_Y_VEL = 5
 
 episode_metrics = []
 
@@ -137,30 +130,32 @@ def get_live_dynamic_obstacles(road: Road) -> int:
     return sum(isinstance(v, AnimalObstacle) for v in road.vehicles)
 
 
-def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
+def add_obstacles(
+    env: AbstractEnv, scenario: Scenario, rng: np.random.Generator
+) -> None:
     road = cast(Road, env.road)
     lanes = env.config["lanes_count"]
     base_vehicle_x = float(env.controlled_vehicles[0].position[0])
 
-    available_static = MAX_STATIC_OBSTACLES - get_live_static_obstacles(road)
-    available_dynamic = MAX_DYNAMIC_OBSTACLES - get_live_dynamic_obstacles(road)
+    available_static = scenario.max_static_obstacles - get_live_static_obstacles(road)
+    available_dynamic = scenario.max_dynamic_obstacles - get_live_dynamic_obstacles(road)
 
     if available_static > 0:
-        # this randomly generates from 1 up to MAX_STATIC_OBSTACLES obstacles
+        # this randomly generates from 1 up to max_static_obstacles obstacles
         # these look like red rectangles in the simulation
         logger.debug(f"{available_static=}")
         logger.debug(f"get_live_static_obstacles={get_live_static_obstacles(road)}")
         for _ in range(int(rng.integers(1, available_static + 1))):
             lane = road.network.get_lane(("0", "1", int(rng.integers(lanes))))
             road.objects.append(
-                Obstacle(road, lane.position(base_vehicle_x + rng.uniform(100, 300), 0))
+                Obstacle(road, lane.position(base_vehicle_x + rng.uniform(*scenario.obstacle_spawn_distance), 0))
             )
         logger.debug(f"get_live_static_obstacles={get_live_static_obstacles(road)}")
 
     if available_dynamic > 0:
         logger.debug(f"{available_dynamic=}")
         logger.debug(f"get_live_dynamic_obstacles={get_live_dynamic_obstacles(road)}")
-        # this randomly generates from 1 up to MAX_DYNAMIC_OBSTACLES obstacles
+        # this randomly generates from 1 up to max_dynamic_obstacles obstacles
         for _ in range(int(rng.integers(1, available_dynamic + 1))):
             animal_or_vehicle = int(rng.integers(1, 3))
 
@@ -169,11 +164,11 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                     AnimalObstacle(
                         road,
                         [
-                            base_vehicle_x + rng.uniform(100, 300),
+                            base_vehicle_x + rng.uniform(*scenario.obstacle_spawn_distance),
                             rng.uniform(0.0, (lanes - 1) * LANE_WIDTH),
                         ],  # TODO: best way to generate starting posn?
-                        float(rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL)),
-                        float(rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL)),
+                        float(rng.integers(-scenario.max_animal_x_vel, scenario.max_animal_x_vel)),
+                        float(rng.integers(-scenario.max_animal_y_vel, scenario.max_animal_y_vel)),
                         rng,
                     )
                 )
@@ -185,7 +180,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                 road.vehicles.append(
                     StopAndGoObstacle(
                         road,
-                        lane.position(base_vehicle_x + rng.uniform(100, 300), 0),
+                        lane.position(base_vehicle_x + rng.uniform(*scenario.obstacle_spawn_distance), 0),
                         float(x_velocity),
                         10,  # stop interval (timesteps between stops)
                         20,  # stop time (timesteps vehicle stops for)
@@ -337,9 +332,9 @@ def run_simulation(
 
         if (
             scenario.spawn_random_obstacles
-            and timestep % RESPAWN_EVERY_N_TIMESTEPS == 0
+            and timestep % scenario.respawn_every_n_timesteps == 0
         ):
-            add_obstacles(base_env, rng)
+            add_obstacles(base_env, scenario, rng)
 
         detections = sense(base_env, sensor, rng)
         if share_information:

@@ -32,6 +32,14 @@ class Scenario:
     num_traffic_vehicles: int = 0  # other cars driving the same way
     num_oncoming_vehicles: int = 0  # oncoming cars in the leftmost lane
     spawn_random_obstacles: bool = False
+    # random obstacle spawning, used when spawn_random_obstacles is on
+    max_static_obstacles: int = 3
+    max_dynamic_obstacles: int = 3  # animals and stop-and-go cars
+    respawn_every_n_timesteps: int = 10
+    # (min, max) meters ahead of the lead vehicle that obstacles appear
+    obstacle_spawn_distance: tuple[float, float] = (100.0, 300.0)
+    max_animal_x_vel: int = 5
+    max_animal_y_vel: int = 5
     # (metres ahead of the lead vehicle's start, lane)
     static_obstacles: list[tuple[float, int]] = field(default_factory=list)
     # (metres ahead of the lead vehicle's start, y, vx, vy) at the moment the lead would arrive at START_SPEED
@@ -132,6 +140,9 @@ def load_scenarios(path: str) -> list[Scenario]:
                     **s,
                     "static_obstacles": [tuple(o) for o in s["static_obstacles"]],
                     "animals": [tuple(a) for a in s["animals"]],
+                    "obstacle_spawn_distance": tuple(
+                        s.get("obstacle_spawn_distance", (100.0, 300.0))
+                    ),
                     "stop_and_go_vehicle": (
                         tuple(s["stop_and_go_vehicle"])
                         if s.get("stop_and_go_vehicle")
