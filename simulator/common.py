@@ -9,6 +9,9 @@ LANES = 3
 LANE_WIDTH = 4.0  # meters; highway-env StraightLane.DEFAULT_WIDTH
 TARGET_SPEEDS = [0, 5, 10, 15, 20, 25, 30]  # m/s; DiscreteMetaAction speed levels
 
+# stop-and-go vehicles accelerate and brake at this fraction of their cruising speed, per second
+STOP_AND_GO_ACCEL_FACTOR = 0.1
+
 
 class Action(IntEnum):
     LANE_LEFT = 0

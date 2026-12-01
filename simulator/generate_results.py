@@ -13,13 +13,16 @@ Generates the results comparing information sharing against no sharing
 # It is purely non-behavioral, used for the purposes of interpreting the results.
 
 import argparse
+import math
 import os
 
 import gymnasium as gym
 import numpy as np
 import pandas as pd
 from PIL import Image
-from scenario import Scenario, blockage_scenario, load_scenarios
+from scenario import START_SPEED, Scenario, blockage_scenario, load_scenarios
+import simulation
+from common import AgentMetrics
 from simulation import EpisodeResult, make_env, run_simulation
 from solver import Action
 
@@ -58,9 +61,23 @@ def save_blockage_visuals(seed: int, out: str) -> None:
     print(f"Saved frames and animations to {out}")
 
 
-def summarize(result: EpisodeResult) -> dict:
+def ideal_timesteps(scenario: Scenario, agent: int) -> int:
+    """Fewest planner timesteps for an agent to reach the goal, driving at top speed throughout"""
+    return math.ceil((scenario.goal_distance + agent * scenario.spacing) / START_SPEED)
+
+
+def summarize(
+    result: EpisodeResult, metrics: list[AgentMetrics], scenario: Scenario
+) -> dict:
     """Episode-level outcome; the episode ends at the first crash, so per-agent outcomes after it are unknown"""
     actions = np.array(result.actions)
+    delays = [
+        m.timesteps_driving - ideal_timesteps(scenario, i) if m.reached_goal else None
+        for i, m in enumerate(metrics)
+    ]
+    arrived = [d for d in delays if d is not None]
+    all_arrived = len(arrived) == len(metrics)
+    last_ideal = ideal_timesteps(scenario, len(metrics) - 1)
     return {
         "success": all(result.reached_goal) and not any(result.crashed),
         "crashed": any(result.crashed),
@@ -74,6 +91,16 @@ def summarize(result: EpisodeResult) -> dict:
             (actions == Action.SLOWER).sum(axis=0).mean()
         ),
         "mean_speed": float(np.mean(result.speeds)),
+        "delay_per_agent": " ".join("-" if d is None else str(d) for d in delays),
+        "distance_per_agent": " ".join(
+            "-" if m.reached_goal else f"{m.distance:.1f}" for m in metrics
+        ),
+        "mean_delay": float(np.mean(arrived)) if arrived else np.nan,
+        "fleet_delay": (
+            max(m.timesteps_driving for m in metrics) - last_ideal
+            if all_arrived
+            else np.nan
+        ),
     }
 
 
@@ -93,7 +120,7 @@ def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
                         "seed": seed,
                         "sharing": share_information,
                         "num_agents": scenario.num_agents,
-                        **summarize(result),
+                        **summarize(result, simulation.episode_metrics[-1], scenario),
                     }
                 )
         print(f"Finished {scenario.name}", flush=True)
@@ -131,7 +158,15 @@ def main() -> None:
         results.to_csv(args.csv, index=False)
         by_mode = results.groupby("sharing")
         summary = by_mode[
-            ["success", "crashed", "timeout", "lane_changes_per_agent", "mean_speed"]
+            [
+                "success",
+                "crashed",
+                "timeout",
+                "lane_changes_per_agent",
+                "mean_speed",
+                "mean_delay",
+                "fleet_delay",
+            ]
         ].mean()
         summary.insert(0, "episodes", by_mode.size())
         summary.to_csv(args.summary)

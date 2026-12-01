@@ -14,25 +14,85 @@ NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
 ACCELERATION_NOISE = 2.0 # TODO: tune this value?
+# belief setting, not sensor: floor on the std dev of [x, y, vx, vy] the belief scores
+# detections with
+MIN_SIGMA = np.array([0.1, 0.1, 0.5, 0.5])
 
-_next_uid = itertools.count()
+_next_body_id = itertools.count()
 
 
-def body_uid(body: RoadObject) -> int:
+def body_id(body: RoadObject) -> int:
     """
-    Stable ID for a road body, assigned the first time it is seen. Unlike the body's
-    index in env.road.vehicles + env.road.objects, it doesn't change when other bodies
-    are spawned or removed, so detections from different timesteps (e.g. delayed
-    packets) still refer to the same body. IDs are never reused, including across
-    episodes.
+    Stable id of a body, assigned on first use and never reused.
 
-    NOTE: this function was generated with LLMs
+    Use this, not the body's position in road.vehicles + road.objects: that position
+    shifts whenever obstacles are added or removed.
     """
-    uid = getattr(body, "uid", None)
-    if uid is None:
-        uid = next(_next_uid)
-        body.uid = uid
-    return uid
+    if not hasattr(body, "_body_id"):
+        body._body_id = next(_next_body_id)
+    return body._body_id
+
+
+class GaussianObservation:
+    """
+    Gaussian noise model: a detection is the true state plus Gaussian noise whose
+    std dev sigma grows linearly with distance.
+
+    Sensor side (how the world produces detections): observe, fuse.
+    Belief side (how the agent scores detections): log_likelihood, draw.
+    """
+
+    def __init__(
+        self,
+        noise_at_max_range: np.ndarray = NOISE_AT_MAX_RANGE,
+        min_noise_scale: float = MIN_NOISE_SCALE,
+        min_sigma: np.ndarray = MIN_SIGMA,
+    ) -> None:
+        """
+        noise_at_max_range, min_noise_scale: the sensor's noise (see module constants)
+        min_sigma: belief side only; floor on sigma when scoring detections. Handles
+            agents' exact states (sigma 0) and keeps velocity's tiny sigma from
+            collapsing the particles.
+        """
+        self.noise_at_max_range = noise_at_max_range
+        self.min_noise_scale = min_noise_scale
+        self.min_sigma = min_sigma
+
+    def observe(
+        self, state: np.ndarray, distance: float, rng: np.random.Generator
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Noisy detection (z, sigma) of a body with this true state and distance"""
+        sigma = self.noise_at_max_range * max(
+            distance / SENSOR_RANGE, self.min_noise_scale
+        )
+        return state + rng.normal(0.0, sigma), sigma
+
+    def fuse(
+        self, detections: list[tuple[np.ndarray, np.ndarray]]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Fuse several detections of one body into one (z, sigma) by inverse-variance
+        weighting, so precise detections count more. Per component of [x, y, vx, vy],
+        with w_i = 1 / sigma_i^2:
+            z = sum_i(w_i z_i) / sum_i(w_i),   sigma = sum_i(w_i)^(-1/2)
+        """
+        states, sigmas = (np.array(a) for a in zip(*detections))
+        w = 1.0 / sigmas**2
+        return (w * states).sum(axis=0) / w.sum(axis=0), w.sum(axis=0) ** -0.5
+
+    def log_likelihood(
+        self, particles: np.ndarray, z: np.ndarray, sigma: np.ndarray
+    ) -> np.ndarray:
+        """(n,) log O(z | particle) for each of the (n, 4) particles, plus a constant"""
+        sigma = np.maximum(sigma, self.min_sigma)
+        return -0.5 * np.sum(((particles - z) / sigma) ** 2, axis=1)
+
+    def draw(
+        self, z: np.ndarray, sigma: np.ndarray, n: int, rng: np.random.Generator
+    ) -> np.ndarray:
+        """(n, 4) states drawn around detection z (initial and injected particles)"""
+        sigma = np.maximum(sigma, self.min_sigma)
+        return z + rng.normal(0.0, sigma, size=(n, 4))
 
 
 def true_state(body: RoadObject) -> np.ndarray:
@@ -59,7 +119,12 @@ def is_occluded(
     )
 
 
-def sense(env: AbstractEnv, rng: np.random.Generator, timestep: int) -> list[Detection]:
+def sense(
+    env: AbstractEnv,
+    sensor: GaussianObservation,
+    rng: np.random.Generator,
+    timestep: int,
+) -> list[Detection]:
     """Given the environment, returns the full list of detections, for all agents."""
     bodies = env.road.vehicles + env.road.objects
     all_detections = []
@@ -70,7 +135,7 @@ def sense(env: AbstractEnv, rng: np.random.Generator, timestep: int) -> list[Det
         object_ids = []
         obs_states = []
         obs_stddevs = []
-        for index, body in enumerate(bodies):
+        for body in bodies:
             if body is agent:
                 # We skip the agent's own detection of itself, this function is
                 # for sensing the environment.
@@ -86,17 +151,16 @@ def sense(env: AbstractEnv, rng: np.random.Generator, timestep: int) -> list[Det
                 continue
 
             # Noise model: Scale the noise linearly with distance
-            sigma = NOISE_AT_MAX_RANGE * max(distance / SENSOR_RANGE, MIN_NOISE_SCALE)
-
-            object_ids.append(body_uid(body))
-            obs_states.append(true_state(body) + rng.normal(0.0, sigma))
+            z, sigma = sensor.observe(true_state(body), distance, rng)
+            object_ids.append(body_id(body))
+            obs_states.append(z)
             obs_stddevs.append(sigma)
         all_detections.append(
             Detection(
                 vehicle_id=vehicle_id,
                 object_ids=object_ids,
-                obs_states=np.array(obs_states),
-                obs_stddevs=np.array(obs_stddevs),
+                obs_states=np.array(obs_states).reshape(-1, 4),
+                obs_stddevs=np.array(obs_stddevs).reshape(-1, 4),
                 timestamp=timestep,
             )
         )
@@ -104,26 +168,27 @@ def sense(env: AbstractEnv, rng: np.random.Generator, timestep: int) -> list[Det
 
 
 def share(
-    env: AbstractEnv, all_detections: list[Detection], timestep: int
+    env: AbstractEnv,
+    sensor: GaussianObservation,
+    all_detections: list[Detection],
+    timestep: int,
 ) -> list[Detection]:
     """
     Every agent receives the platoon's pooled detections. Delayed reports are first
     propagated to the current timestep with a constant-velocity model, then an object seen
     by multiple agents is fused, and each agent reports its own state exactly.
 
-    Uses inverse-variance weighting to trust more precise detections more than less precise ones.
+    Fusion is sensor.fuse(): inverse-variance weighting per element of [x, y, vx, vy],
+    so more precise (and fresher) reports are trusted more.
 
-    Formula:
-        y' = sum_i(x_i / v_i**2 ) / sum_j(1 / v_j**2)
-
-    Each element in the observation (x posn, y posn, x vel, y vel) is weighted across all observations
-    of a given body.
+    all_detections: one Detection per agent, ordered by vehicle_id (see dequeue_observations)
+    Returns one Detection per agent, ordered by vehicle_id, all stamped with `timestep`.
     """
-    agent_ids = [body_uid(a) for a in env.controlled_vehicles]
+    agent_ids = [body_id(a) for a in env.controlled_vehicles]
     # seconds per timestep (config stores the frequency in Hz)
     dt = 1.0 / env.unwrapped.config["policy_frequency"]
 
-    # Collect every report of each object, keyed by body_uid.
+    # Collect every report of each object, keyed by body_id.
     # object_ids[k] lines up with row k of obs_states / obs_stddevs.
     reports: dict[int, list[tuple[np.ndarray, np.ndarray, int]]] = {}
     for d in all_detections:
@@ -154,84 +219,24 @@ def share(
         # update velocity variance linearly with time
         sigmas[:, 2:4] = (sigmas[:, 2:4]**2 + ACCELERATION_NOISE * observation_age) ** (1 / 2)
 
-        # weight coefficients for all numerator terms
-        w_temp = 1.0 / sigmas**2
-
-        # sum across columns to get weight terms for denominator
-        weights = np.array([np.sum(w_temp, axis=0)])
-
-        # This is used to calculate the numerator of each term
-        weight_coeff_mat = w_temp.T
-
-        # This stores the temp values after being divided by their own variance (numerator terms)
-        # This should be of shape (4, 4)
-        f_temp_a = weight_coeff_mat @ states
-
-        # gets the relevant values from the (4, 4) matrix
-        f_temp = np.diag(f_temp_a)
-
-        # applies the weights and calculates new std devs
-        weighted_value = f_temp / weights
-        weighted_stddev = weights ** (-1 / 2)
-
-        fused[obj_id] = (
-            weighted_value.squeeze(),  # use squeeze here to pop an extra dimension which sometimes occurs
-            weighted_stddev.squeeze(),
-        )
+        fused[obj_id] = sensor.fuse(list(zip(states, sigmas)))
 
     # ASSUMPTION: the agent's own states have zero uncertainty. This can be an
     # interesting phenomenon to study in the report. We could also still model
     # uncertainty in the agent's by combining them with the detections from other agents.
-    for agent, idx in zip(env.controlled_vehicles, agent_ids):
-        fused[idx] = (true_state(agent), np.zeros(4))
+    for agent, uid in zip(env.controlled_vehicles, agent_ids):
+        fused[uid] = (true_state(agent), np.zeros(4))
 
     shared = []
-    for vehicle_id, own_idx in enumerate(agent_ids):
-        ids = [i for i in fused if i != own_idx]
+    for vehicle_id, own_uid in enumerate(agent_ids):
+        ids = [i for i in fused if i != own_uid]
         shared.append(
             Detection(
                 vehicle_id=vehicle_id,
                 object_ids=ids,
                 obs_states=np.array([fused[i][0] for i in ids]).reshape(-1, 4),
                 obs_stddevs=np.array([fused[i][1] for i in ids]).reshape(-1, 4),
-                timestamp=all_detections[vehicle_id].timestamp,
+                timestamp=timestep,
             )
         )
     return shared
-
-
-def to_observation(
-    agent: RoadObject, detection: Detection
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Planner input: rows of [presence, x, y, vx, vy] with the agent itself (exact) in row 0,
-    and the noise std dev of every other row. Objects behind the agent are left out.
-    """
-
-    # Filter out objects that are behind the agent by greater than the rear cutoff
-    filtered_detection = Detection(
-        vehicle_id=detection.vehicle_id,
-        object_ids=detection.object_ids,
-        obs_states=np.array(
-            [
-                obs
-                for obs in detection.obs_states
-                if obs[0] > agent.position[0] - REAR_CUTOFF
-            ]
-        ),
-        obs_stddevs=np.array(
-            [
-                stddev
-                for idx, stddev in enumerate(detection.obs_stddevs)
-                if detection.obs_states[idx][0] > agent.position[0] - REAR_CUTOFF
-            ]
-        ),
-        timestamp=detection.timestamp,
-    )
-
-    # Create the observation, which includes the agent's own state and the
-    # states of the filtered objects
-    states = [true_state(agent)] + [obs for obs in filtered_detection.obs_states]
-    sigmas = [stddev for stddev in filtered_detection.obs_stddevs]
-    observation = np.column_stack([np.ones(len(states)), np.array(states)])
-    return observation, np.array(sigmas).reshape(-1, 4)
