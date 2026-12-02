@@ -109,6 +109,9 @@ def summarize(
             (actions == Action.SLOWER).sum(axis=0).mean()
         ),
         "mean_speed": float(np.mean(result.speeds)),
+        "speed_var": float(np.mean([m.speed_var for m in metrics])),
+        "accel_var": float(np.mean([m.accel_var for m in metrics])),
+        "jerk_var": float(np.mean([m.jerk_var for m in metrics])),
         "delay_per_agent": " ".join("-" if d is None else str(d) for d in delays),
         "distance_per_agent": " ".join(
             "-" if m.reached_goal else f"{m.distance:.1f}" for m in metrics
@@ -237,6 +240,9 @@ def main() -> None:
                 "timeout",
                 "lane_changes_per_agent",
                 "mean_speed",
+                "speed_var",
+                "accel_var",
+                "jerk_var",
                 "mean_delay",
                 "fleet_delay",
             ]

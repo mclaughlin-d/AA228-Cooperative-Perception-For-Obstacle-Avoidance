@@ -605,9 +605,18 @@ def run_simulation(
         timestep += 1
 
     if calculate_metrics:
+        speeds = np.array(result.speeds)  # (timesteps + 1, agents)
+        dt = 1.0 / base_env.config["policy_frequency"]
         for i, v in enumerate(base_env.controlled_vehicles):
             metrics[i].max_speed = max_speeds[i]
             metrics[i].mean_speed = speed_sums[i] / metrics[i].timesteps_driving
+            # only up to the goal, like the other metrics
+            own = speeds[: metrics[i].timesteps_driving + 1, i]
+            accel = np.diff(own) / dt
+            jerk = np.diff(accel) / dt
+            metrics[i].speed_var = float(np.var(own))
+            metrics[i].accel_var = float(np.var(accel)) if accel.size else 0.0
+            metrics[i].jerk_var = float(np.var(jerk)) if jerk.size else 0.0
 
         episode_metrics.append(copy.deepcopy(metrics))
     return result
