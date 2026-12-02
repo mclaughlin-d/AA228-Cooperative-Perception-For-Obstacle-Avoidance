@@ -3,8 +3,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
-
-from perception import Detections
+from common import Detection
+from perception import REAR_CUTOFF
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +124,7 @@ class FactoredBelief:
         motion: MotionModel,
         observation: ObservationModel,
         rng: np.random.Generator,
+        owner_id: int | None = None,
         n_particles: int = N_PARTICLES,
         inject_fraction: float = INJECT_FRACTION,
         max_misses: int = 20,
@@ -131,24 +132,36 @@ class FactoredBelief:
         """
         motion, observation: the models every object's filter uses
         rng: shared by every filter, so runs are reproducible from the seed
+        owner_id: body_id of the agent holding this belief. Its own row in a detection
+            (its self-report) is skipped, so it never tracks itself as an obstacle
         n_particles, inject_fraction: settings for every object's filter
         max_misses: consecutive timesteps without a detection before a track is dropped
         """
         self.motion = motion
         self.observation = observation
         self.rng = rng
+        self.owner_id = owner_id
         self.n_particles = n_particles
         self.inject_fraction = inject_fraction
         self.max_misses = max_misses
         self.tracks: dict[int, Track] = {}
 
-    def update(self, detections: Detections, dt: float) -> None:
-        """Predict every track forward, then correct with this timestep's detections"""
+    def update(self, detection: Detection, dt: float) -> None:
+        """
+        Predict every track forward, then correct with this timestep's detection.
+
+        detection: what this agent knows this timestep, its own sensing or the fused
+            shared view; object_ids[k] lines up with row k of obs_states / obs_stddevs
+        """
         for track in self.tracks.values():
             track.filter.predict(dt)
             track.misses += 1
 
-        for index, (z, sigma) in detections.items():
+        for index, z, sigma in zip(
+            detection.object_ids, detection.obs_states, detection.obs_stddevs
+        ):
+            if index == self.owner_id:
+                continue
             if index in self.tracks:
                 self.tracks[index].filter.update(z, sigma)
                 self.tracks[index].misses = 0
@@ -168,28 +181,37 @@ class FactoredBelief:
             i: t for i, t in self.tracks.items() if t.misses <= self.max_misses
         }
 
-    def sample(self) -> np.ndarray:
-        """One draw of every tracked object: (n, 4) rows of [x, y, vx, vy]"""
+    def sample(self, ego: np.ndarray | None = None) -> np.ndarray:
+        """
+        One draw of every tracked object: (n, 4) rows of [x, y, vx, vy].
+
+        ego: the planning vehicle's [x, y, vx, vy]. If given, objects drawn further than
+            REAR_CUTOFF behind it are left out, since the planner ignores them.
+        """
         if not self.tracks:
             return np.empty((0, 4))
-        return np.array([t.filter.sample() for t in self.tracks.values()])
+        others = np.array([t.filter.sample() for t in self.tracks.values()])
+        if ego is not None:
+            others = others[others[:, 0] > ego[0] - REAR_CUTOFF]
+        return others
 
     def log_state(
         self,
         label: str,
         truth: dict[int, np.ndarray],
-        detections: Detections,
+        detection: Detection,
     ) -> None:
         """
         Debug: compare every track to the true state (which only the simulator knows).
 
         truth: body_id -> true [x, y, vx, vy]
-        detections: this timestep's detections, to compare the belief against a raw reading
+        detection: this timestep's detection, to compare the belief against a raw reading
         Per track: position error of the belief mean vs. the raw detection, the belief's
         position std, and whether the error is within 2 std (calibration).
         """
         if not logger.isEnabledFor(logging.DEBUG):
             return
+        detected = dict(zip(detection.object_ids, detection.obs_states))
         for index, track in sorted(self.tracks.items()):
             if index not in truth:
                 continue
@@ -198,8 +220,8 @@ class FactoredBelief:
             )
             std = float(np.linalg.norm(track.filter.std()[0:2]))
             det = (
-                f"{np.linalg.norm(detections[index][0][0:2] - truth[index][0:2]):.2f}"
-                if index in detections
+                f"{np.linalg.norm(detected[index][0:2] - truth[index][0:2]):.2f}"
+                if index in detected
                 else "-"
             )
             logger.debug(
