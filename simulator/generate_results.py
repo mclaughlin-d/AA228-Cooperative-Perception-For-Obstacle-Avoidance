@@ -15,14 +15,16 @@ Generates the results comparing information sharing against no sharing
 import argparse
 import math
 import os
+from dataclasses import replace
 
 import gymnasium as gym
 import numpy as np
 import pandas as pd
 from PIL import Image
-from scenario import START_SPEED, Scenario, blockage_scenario, load_scenarios
+from scenario import Scenario, blockage_scenario, load_scenarios
 import simulation
 from common import AgentMetrics
+from roads import ROADS, speed_limit
 from simulation import EpisodeResult, make_env, run_simulation
 from solver import Action
 
@@ -31,8 +33,8 @@ MODES = [(False, "No sharing"), (True, "Sharing")]
 LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 
-def run_blockage(seed: int) -> dict[bool, EpisodeResult]:
-    scenario = blockage_scenario()
+def run_blockage(seed: int, road: str) -> dict[bool, EpisodeResult]:
+    scenario = replace(blockage_scenario(), road=road)
     env = make_env(scenario, render_mode="rgb_array")
     results = {
         sharing: run_simulation(env, seed, scenario, share_information=sharing)
@@ -42,12 +44,13 @@ def run_blockage(seed: int) -> dict[bool, EpisodeResult]:
     return results
 
 
-def save_blockage_visuals(seed: int, out: str) -> None:
+def save_blockage_visuals(seed: int, out: str, road: str) -> None:
     """One image per timestep and one animation for each mode"""
     os.makedirs(out, exist_ok=True)
-    results = run_blockage(seed)
+    results = run_blockage(seed, road)
     for sharing, _ in MODES:
-        name = f"blockage_{'sharing' if sharing else 'no_sharing'}"
+        prefix = "blockage" if road == "straight" else f"blockage_{road}"
+        name = f"{prefix}_{'sharing' if sharing else 'no_sharing'}"
         frames = [Image.fromarray(frame) for frame in results[sharing].frames]
         frames[0].save(
             os.path.join(out, f"{name}.gif"),
@@ -61,23 +64,23 @@ def save_blockage_visuals(seed: int, out: str) -> None:
     print(f"Saved frames and animations to {out}")
 
 
-def ideal_timesteps(scenario: Scenario, agent: int) -> int:
-    """Fewest planner timesteps for an agent to reach the goal, driving at top speed throughout"""
-    return math.ceil((scenario.goal_distance + agent * scenario.spacing) / START_SPEED)
+def ideal_timesteps(scenario: Scenario, agent: int, speed: float) -> int:
+    """Fewest planner timesteps for an agent to reach the goal, driving at the road's speed limit throughout"""
+    return math.ceil((scenario.goal_distance + agent * scenario.spacing) / speed)
 
 
 def summarize(
-    result: EpisodeResult, metrics: list[AgentMetrics], scenario: Scenario
+    result: EpisodeResult, metrics: list[AgentMetrics], scenario: Scenario, speed: float
 ) -> dict:
     """Episode-level outcome; the episode ends at the first crash, so per-agent outcomes after it are unknown"""
     actions = np.array(result.actions)
     delays = [
-        m.timesteps_driving - ideal_timesteps(scenario, i) if m.reached_goal else None
+        m.timesteps_driving - ideal_timesteps(scenario, i, speed) if m.reached_goal else None
         for i, m in enumerate(metrics)
     ]
     arrived = [d for d in delays if d is not None]
     all_arrived = len(arrived) == len(metrics)
-    last_ideal = ideal_timesteps(scenario, len(metrics) - 1)
+    last_ideal = ideal_timesteps(scenario, len(metrics) - 1, speed)
     return {
         "success": all(result.reached_goal) and not any(result.crashed),
         "crashed": any(result.crashed),
@@ -104,24 +107,37 @@ def summarize(
     }
 
 
-def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
+def evaluate(
+    scenarios: list[Scenario], seeds: int, road: str | None = None
+) -> list[dict]:
+    """road: run every scenario on this road instead of its own"""
     envs: dict[tuple, gym.Env] = {}
     rows = []
     for scenario in scenarios:
-        key = tuple(scenario.env_config().items())
+        if road is not None:
+            scenario = replace(scenario, road=road)
+        key = (scenario.road, *scenario.env_config().items())
         if key not in envs:
             envs[key] = make_env(scenario, render_mode=None)
         env = envs[key]
         for seed in range(seeds):
             for share_information in (False, True):
-                result = run_simulation(env, seed, scenario, share_information)
+                result = run_simulation(
+                    env, seed, scenario, share_information, calculate_metrics=True
+                )
                 rows.append(
                     {
                         "scenario": scenario.name,
+                        "road": scenario.road,
                         "seed": seed,
                         "sharing": share_information,
                         "num_agents": scenario.num_agents,
-                        **summarize(result, simulation.episode_metrics[-1], scenario),
+                        **summarize(
+                            result,
+                            simulation.episode_metrics[-1],
+                            scenario,
+                            speed_limit(env.unwrapped),
+                        ),
                     }
                 )
         print(f"Finished {scenario.name}", flush=True)
@@ -143,6 +159,11 @@ def main() -> None:
         "--seeds", type=int, default=1, help="Seeds to run per scenario"
     )
     parser.add_argument(
+        "--road",
+        choices=list(ROADS),
+        help="Run every scenario on this road instead of its own; the blockage visuals default to straight",
+    )
+    parser.add_argument(
         "--csv",
         default="results.csv",
         help="Where the outcome of every episode is saved",
@@ -152,10 +173,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    save_blockage_visuals(args.seed, args.out)
+    save_blockage_visuals(args.seed, args.out, args.road or "straight")
 
     if args.scenarios:
-        results = pd.DataFrame(evaluate(load_scenarios(args.scenarios), args.seeds))
+        results = pd.DataFrame(evaluate(load_scenarios(args.scenarios), args.seeds, args.road))
         results.to_csv(args.csv, index=False)
         by_mode = results.groupby("sharing")
         summary = by_mode[

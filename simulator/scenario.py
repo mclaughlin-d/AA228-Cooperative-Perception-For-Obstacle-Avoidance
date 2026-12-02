@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 import numpy as np
 
 from common import LANE_WIDTH, TARGET_SPEEDS
+from roads import ROADS
 
 # m/s; the platoon cruises at top speed, otherwise followers break formation to overtake the lead
 START_SPEED = float(TARGET_SPEEDS[-1])
@@ -28,7 +29,7 @@ class Scenario:
     num_agents: int = 3
     spacing: float = 20.0  # metres between consecutive agents
     start_lane: int = 1
-    num_lanes: int = 3  # lanes on the road
+    road: str = "straight"  # key of roads.ROADS
     num_traffic_vehicles: int = 0  # other cars driving the same way
     spawn_random_obstacles: bool = False
     # random obstacle spawning, used when spawn_random_obstacles is on
@@ -50,7 +51,7 @@ class Scenario:
     def env_config(self) -> dict:
         """The highway-env settings this scenario needs; scenarios with equal configs can share an env"""
         return {
-            "lanes_count": self.num_lanes,
+            "lanes_count": ROADS[self.road].lanes,
             "vehicles_count": self.num_traffic_vehicles,
             "controlled_vehicles": self.num_agents,
         }
@@ -87,17 +88,20 @@ def highway_scenario() -> Scenario:
     )
 
 
-def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
-    lanes = Scenario.num_lanes
+def random_scenario(
+    rng: np.random.Generator, name: str, road: str = Scenario.road
+) -> Scenario:
+    lanes = ROADS[road].lanes
     static_obstacles = []
     distance = rng.uniform(100.0, 150.0)
     for _ in range(int(rng.integers(1, 4))):
-        # every blockage leaves at least one lane open
-        blocked = rng.choice(lanes, size=int(rng.integers(1, lanes)), replace=False)
-        static_obstacles += [
-            (round(float(distance), 1), int(lane)) for lane in sorted(blocked)
-        ]
-        distance += rng.uniform(80.0, 150.0)
+        # every blockage leaves at least one lane open, so single-lane roads get none
+        if lanes > 1:
+            blocked = rng.choice(lanes, size=int(rng.integers(1, lanes)), replace=False)
+            static_obstacles += [
+                (round(float(distance), 1), int(lane)) for lane in sorted(blocked)
+            ]
+            distance += rng.uniform(80.0, 150.0)
 
     animals = [
         (
@@ -111,6 +115,7 @@ def random_scenario(rng: np.random.Generator, name: str) -> Scenario:
 
     return Scenario(
         name=name,
+        road=road,
         num_agents=int(rng.integers(2, 5)),
         spacing=round(float(rng.uniform(15.0, 40.0)), 1),
         start_lane=int(rng.integers(lanes)),
@@ -133,6 +138,7 @@ def load_scenarios(path: str) -> list[Scenario]:
             # JSON stores tuples as lists
             s["static_obstacles"] = [tuple(o) for o in s["static_obstacles"]]
             s["animals"] = [tuple(a) for a in s["animals"]]
+            s.pop("num_lanes", None)  # now set by the road
             if "obstacle_spawn_distance" in s:
                 s["obstacle_spawn_distance"] = tuple(s["obstacle_spawn_distance"])
             scenarios.append(Scenario(**s))
@@ -146,11 +152,13 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=50)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default="scenarios.json")
+    parser.add_argument("--road", choices=list(ROADS), default="straight")
     args = parser.parse_args()
 
     rng = np.random.default_rng(args.seed)
     scenarios = [
-        random_scenario(rng, f"random_{args.seed}_{i}") for i in range(args.count)
+        random_scenario(rng, f"random_{args.seed}_{i}", args.road)
+        for i in range(args.count)
     ]
     save_scenarios(scenarios, args.out)
     print(f"Wrote {len(scenarios)} scenarios to {args.out}")

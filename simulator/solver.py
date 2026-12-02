@@ -9,6 +9,7 @@ import numpy as np
 from belief import FactoredBelief, MotionModel
 from common import ACTION_EFFECTS, LANE_WIDTH, TARGET_SPEEDS, Action
 from motion import ConstantVelocityMotion
+from roads import num_lanes
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class POMCP:
         seed,
         reward: Callable[[np.ndarray, int, bool], float],
         config=None,
+        max_speed=TARGET_SPEEDS[-1],
         motion: MotionModel | None = None,
     ):
         """
@@ -66,10 +68,14 @@ class POMCP:
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
         self.reward = reward
-        self.lanes = env.unwrapped.config["lanes_count"]
+        self.lanes = num_lanes(env.unwrapped)
         self.motion = (
             motion if motion is not None else ConstantVelocityMotion(np.zeros(4))
         )
+        self.speeds = [v for v in TARGET_SPEEDS if v <= max_speed]
+        self.actions = (
+            list(Action) if self.lanes > 1 else [Action.IDLE, Action.FASTER, Action.SLOWER]
+        ) # with a single lane, the planner only chooses speeds
 
         self.dt = (
             1.0 / env.unwrapped.config["policy_frequency"]
@@ -102,7 +108,7 @@ class POMCP:
             and depth < self.config["horizon"]
             and (not terminal or node == self.root)
         ):
-            node.expand(list(Action))
+            node.expand(self.actions)
 
         if not terminal:
             total_reward = self.evaluate(state, observation, total_reward, depth=depth)
@@ -155,10 +161,10 @@ class POMCP:
         # ego only stores actual speed, not the target speed level
         # find the nearest level, then step up/down one and clamp to the list
         speed_idx = int(
-            np.argmin(np.abs(np.asarray(TARGET_SPEEDS) - ego[2]))
+            np.argmin(np.abs(np.asarray(self.speeds) - ego[2]))
         )  # nearest target speed
-        speed_idx = min(max(speed_idx + d_speed_idx, 0), len(TARGET_SPEEDS) - 1)
-        ego[2] = TARGET_SPEEDS[speed_idx]
+        speed_idx = min(max(speed_idx + d_speed_idx, 0), len(self.speeds) - 1)
+        ego[2] = self.speeds[speed_idx]
 
         # lane change
         max_y = (self.lanes - 1) * LANE_WIDTH
