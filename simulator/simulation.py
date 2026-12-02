@@ -474,7 +474,13 @@ def run_simulation(
     ]
 
     if policy == "rule":
-        planner = RuleBasedPolicy(dt=1.0 / env.unwrapped.config["policy_frequency"])
+        planner = RuleBasedPolicy(
+            dt=1.0 / env.unwrapped.config["policy_frequency"],
+            lanes=num_lanes(base_env),
+            max_speed=speed,
+            teammates={body_id(v) for v in base_env.controlled_vehicles},
+            spacing=scenario.spacing,
+        )
     else:
         planner = POMCP(
             env=env,

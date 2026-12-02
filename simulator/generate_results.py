@@ -38,7 +38,7 @@ LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 def run_blockage(seed: int, policy: str, road: str) -> dict[bool, EpisodeResult]:
     scenario = replace(blockage_scenario(), road=road)
-    env = make_env(scenario.num_agents, render_mode="rgb_array")
+    env = make_env(scenario, render_mode="rgb_array")
     results = {
         sharing: run_simulation(
             env, seed, scenario, share_information=sharing, policy=policy
@@ -55,7 +55,7 @@ def save_blockage_visuals(seed: int, out: str, policy: str, road: str) -> None:
     results = run_blockage(seed, policy, road)
     for sharing, _ in MODES:
         prefix = "blockage" if road == "straight" else f"blockage_{road}"
-        name = f"{prefix}_{'sharing' if sharing else 'no_sharing'}"
+        name = f"{prefix}_{policy}_{'sharing' if sharing else 'no_sharing'}"
         frames = [Image.fromarray(frame) for frame in results[sharing].frames]
         frames[0].save(
             os.path.join(out, f"{name}.gif"),
@@ -113,7 +113,10 @@ def summarize(
 
 
 def evaluate(
-    scenarios: list[Scenario], seeds: int, road: str | None = None, policies: list[str] = "pomcp"
+    scenarios: list[Scenario],
+    seeds: int,
+    road: str | None = None,
+    policies: tuple[str, ...] = ("pomcp",),
 ) -> list[dict]:
     """road: run every scenario on this road instead of its own"""
     envs: dict[tuple, gym.Env] = {}
@@ -145,7 +148,10 @@ def evaluate(
                             "sharing": share_information,
                             "num_agents": scenario.num_agents,
                             **summarize(
-                                result, simulation.episode_metrics[-1], scenario
+                                result,
+                                simulation.episode_metrics[-1],
+                                scenario,
+                                speed_limit(env.unwrapped),
                             ),
                         }
                     )
@@ -190,14 +196,14 @@ def main() -> None:
     args = parser.parse_args()
 
     for policy in args.policies:
-        save_blockage_visuals(args.seed, args.out, policy)
+        save_blockage_visuals(args.seed, args.out, policy, args.road or "straight")
 
     if args.scenarios:
         results = pd.DataFrame(
-            evaluate(load_scenarios(args.scenarios), args.seeds, args.policies)
+            evaluate(load_scenarios(args.scenarios), args.seeds, args.road, args.policies)
         )
         results.to_csv(args.csv, index=False)
-        by_mode = results.groupby(["policy", "sharing"])
+        by_mode = results.groupby(["road", "policy", "sharing"])
         summary = by_mode[
             [
                 "success",
