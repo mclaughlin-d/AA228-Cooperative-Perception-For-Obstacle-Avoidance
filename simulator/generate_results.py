@@ -36,12 +36,19 @@ MODES = [(False, "No sharing"), (True, "Sharing")]
 LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 
-def run_blockage(seed: int, policy: str, road: str) -> dict[bool, EpisodeResult]:
+def run_blockage(
+    seed: int, policy: str, road: str, formation: bool
+) -> dict[bool, EpisodeResult]:
     scenario = replace(blockage_scenario(), road=road)
     env = make_env(scenario, render_mode="rgb_array")
     results = {
         sharing: run_simulation(
-            env, seed, scenario, share_information=sharing, policy=policy
+            env,
+            seed,
+            scenario,
+            share_information=sharing,
+            policy=policy,
+            formation=formation,
         )
         for sharing, _ in MODES
     }
@@ -49,13 +56,16 @@ def run_blockage(seed: int, policy: str, road: str) -> dict[bool, EpisodeResult]
     return results
 
 
-def save_blockage_visuals(seed: int, out: str, policy: str, road: str) -> None:
+def save_blockage_visuals(
+    seed: int, out: str, policy: str, road: str, formation: bool
+) -> None:
     """One image per timestep and one animation for each mode"""
     os.makedirs(out, exist_ok=True)
-    results = run_blockage(seed, policy, road)
+    results = run_blockage(seed, policy, road, formation)
     for sharing, _ in MODES:
         prefix = "blockage" if road == "straight" else f"blockage_{road}"
-        name = f"{prefix}_{policy}_{'sharing' if sharing else 'no_sharing'}"
+        suffix = "_formation" if formation else ""
+        name = f"{prefix}_{policy}{suffix}_{'sharing' if sharing else 'no_sharing'}"
         frames = [Image.fromarray(frame) for frame in results[sharing].frames]
         frames[0].save(
             os.path.join(out, f"{name}.gif"),
@@ -117,6 +127,7 @@ def evaluate(
     seeds: int,
     road: str | None = None,
     policies: tuple[str, ...] = ("pomcp",),
+    formation: bool = False,
 ) -> list[dict]:
     """road: run every scenario on this road instead of its own"""
     envs: dict[tuple, gym.Env] = {}
@@ -138,12 +149,14 @@ def evaluate(
                         share_information,
                         calculate_metrics=True,
                         policy=policy,
+                        formation=formation,
                     )
                     rows.append(
                         {
                             "scenario": scenario.name,
                             "seed": seed,
                             "policy": policy,
+                            "formation": formation,
                             "road": scenario.road,
                             "sharing": share_information,
                             "num_agents": scenario.num_agents,
@@ -193,17 +206,30 @@ def main() -> None:
         default=["pomcp"],
         help="Decision makers to compare",
     )
+    parser.add_argument(
+        "--formation",
+        action="store_true",
+        help="Fleet vehicles keep the scenario's spacing, stay in the leader's lane and avoid passing teammates",
+    )
     args = parser.parse_args()
 
     for policy in args.policies:
-        save_blockage_visuals(args.seed, args.out, policy, args.road or "straight")
+        save_blockage_visuals(
+            args.seed, args.out, policy, args.road or "straight", args.formation
+        )
 
     if args.scenarios:
         results = pd.DataFrame(
-            evaluate(load_scenarios(args.scenarios), args.seeds, args.road, args.policies)
+            evaluate(
+                load_scenarios(args.scenarios),
+                args.seeds,
+                args.road,
+                args.policies,
+                args.formation,
+            )
         )
         results.to_csv(args.csv, index=False)
-        by_mode = results.groupby(["road", "policy", "sharing"])
+        by_mode = results.groupby(["road", "policy", "formation", "sharing"])
         summary = by_mode[
             [
                 "success",

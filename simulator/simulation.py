@@ -435,6 +435,7 @@ def run_simulation(
     delay_type: DelayType = DelayType.NONE,
     calculate_metrics: bool = False,
     policy: str = "pomcp",
+    formation: bool = False,
 ) -> EpisodeResult:
     observations, info = env.reset(seed=seed)
     base_env = cast(AbstractEnv, env.unwrapped)
@@ -473,12 +474,16 @@ def run_simulation(
         frame.to_road(v.position)[0] for v in base_env.controlled_vehicles
     ]
 
+    # with formation off, teammates are treated like any other vehicle
+    teammates = (
+        {body_id(v) for v in base_env.controlled_vehicles} if formation else set()
+    )
     if policy == "rule":
         planner = RuleBasedPolicy(
             dt=1.0 / env.unwrapped.config["policy_frequency"],
             lanes=num_lanes(base_env),
             max_speed=speed,
-            teammates={body_id(v) for v in base_env.controlled_vehicles},
+            teammates=teammates,
             spacing=scenario.spacing,
         )
     else:
@@ -488,6 +493,8 @@ def run_simulation(
             seed=[seed, RNG_PLANNER],
             max_speed=speed,
             reward=scenario.reward,
+            teammates=teammates,
+            spacing=scenario.spacing if formation else None,
         )
 
     agents = base_env.controlled_vehicles
@@ -664,6 +671,11 @@ def main() -> None:
         default="pomcp",
         help="Decision maker for every agent",
     )
+    parser.add_argument(
+        "--formation",
+        action="store_true",
+        help="Fleet vehicles keep the scenario's spacing, stay in the leader's lane and avoid passing teammates",
+    )
 
     args = parser.parse_args()
     if args.blockage:
@@ -685,6 +697,7 @@ def main() -> None:
             delay_type=convert_to_delaytype(args.delay_type),
             calculate_metrics=args.print_metrics,
             policy=args.policy,
+            formation=args.formation,
         )
 
     if args.print_metrics is True:

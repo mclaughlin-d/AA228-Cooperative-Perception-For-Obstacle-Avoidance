@@ -20,6 +20,10 @@ CRASH_DX = 5.0
 CRASH_DY = 2.0
 LOOKAHEAD_X = 30.0
 
+FORMATION_WEIGHT = 0.5  # up to -0.5 per step for being far off the formation gap
+PASS_PENALTY = 2.0  # per teammate overtaken in one step
+REJOIN_REWARD = 0.3  # per lane moved towards the leader's lane (the same is lost per lane away)
+
 
 def uniform_policy(state, observation):
     return np.arange(len(Action)), np.ones(len(Action)) / len(Action)
@@ -46,6 +50,8 @@ class POMCP:
         config=None,
         max_speed=TARGET_SPEEDS[-1],
         motion: MotionModel | None = None,
+        teammates=frozenset(),
+        spacing: float | None = None,
     ):
         """
             New POMCP instance.
@@ -68,6 +74,8 @@ class POMCP:
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
         self.reward = reward
+        self.teammates = list(teammates)  # body_ids of every controlled vehicle
+        self.spacing = spacing  # formation gap between teammates; None: no formation terms
         self.lanes = num_lanes(env.unwrapped)
         self.motion = (
             motion if motion is not None else ConstantVelocityMotion(np.zeros(4))
@@ -143,8 +151,8 @@ class POMCP:
             if (i + 1) % 10 == 0:
                 logger.debug("{} / {}".format(i + 1, self.config["episodes"]))
             # Each episode starts from one draw of the world (history MCTS: s ~ b)
-            others = belief.sample(ego)
-            self.run((ego.copy(), others), None)
+            others, ids = belief.sample(ego, with_ids=True)
+            self.run((ego.copy(), others, np.isin(ids, self.teammates)), None)
         return self.root.selection_rule()
 
     def step(self, state, action: Action):
@@ -153,8 +161,11 @@ class POMCP:
 
         ego = [x, y, vx, vy]
         objects = N x [x, y, vx, vy]
+        is_teammate = N flags, True for the other controlled vehicles
         """
-        ego, objects = state
+        ego, objects, is_teammate = state
+        teammates_ahead = int(np.sum(objects[is_teammate, 0] > ego[0]))
+        lanes_to_leader = self.lanes_to_leader(ego, objects, is_teammate)
 
         d_speed_idx, d_lane = ACTION_EFFECTS[Action(action)]
 
@@ -190,6 +201,10 @@ class POMCP:
         ego[3] = 0.0
 
         reward = self.reward(ego, lane, crashed)
+        if self.spacing is not None and not crashed:
+            reward += self.formation_reward(
+                ego, objects, is_teammate, teammates_ahead, lanes_to_leader
+            )
 
         # observation bucket: is each lane blocked within LOOKAHEAD_X ahead?
         dx = objects[:, 0] - ego[0]
@@ -201,6 +216,39 @@ class POMCP:
 
         # From gym env.step() -> observation, reward, terminal, truncated, _
         return obs_bucket, reward, crashed, False, {}
+
+    def lanes_to_leader(self, ego, objects, is_teammate):
+        """Lanes between ego and the frontmost teammate ahead; None if no teammate is ahead"""
+        teammates = objects[is_teammate]
+        dx = teammates[:, 0] - ego[0]
+        if not np.any(dx > 0):
+            return None
+        leader = teammates[np.argmax(dx)]
+        return abs(int(np.rint(leader[1] / LANE_WIDTH)) - round(ego[1] / LANE_WIDTH))
+
+    def formation_reward(self, ego, objects, is_teammate, teammates_ahead, lanes_before):
+        """
+        Fleet terms of one imagined step: a penalty per teammate passed, a reward per lane
+        moved towards the leader's lane (and the same penalty per lane away from it), and a
+        penalty for being off the formation gap behind the nearest teammate ahead, in any lane.
+        The leader has no teammate ahead, so only passing applies.
+
+        teammates_ahead: teammates ahead of ego before the step
+        lanes_before: lanes between ego and the leader before the step
+        """
+        teammates = objects[is_teammate]
+        dx = teammates[:, 0] - ego[0]
+        reward = -PASS_PENALTY * max(teammates_ahead - int(np.sum(dx > 0)), 0)
+        lanes_after = self.lanes_to_leader(ego, objects, is_teammate)
+        if lanes_before is not None and lanes_after is not None:
+            reward += REJOIN_REWARD * (lanes_before - lanes_after)
+        # nearest teammate ahead in any lane, so changing lanes can't escape the gap penalty
+        ahead = dx[dx > 0]
+        if ahead.size:
+            reward -= FORMATION_WEIGHT * min(
+                abs(ahead.min() - self.spacing) / self.spacing, 1.0
+            )
+        return reward
 
 
 class Node:
