@@ -98,7 +98,7 @@ def place_agents_together(
     lane0 = int(agents[0].lane_index[2]) if start_lane is None else start_lane
 
     for i, v in enumerate(agents):
-        lane_id = lane0 if same_lane else (lane0 + i) % LANES
+        lane_id = lane0 if same_lane else (lane0 + i) % getattr(base_env, "road_spec", ROADS["straight"]).lanes
         s = s0 - i * spacing
         index = frame.lane_index_at(s, lane_id)
         v.position = frame.to_world(s, lane_id * LANE_WIDTH)
@@ -122,13 +122,10 @@ def make_env(
     env = gym.make(
         ROADS[road].env_id,
         config={
-            "screen_width": 1800,
-            "screen_height": 300,
+            "screen_width": ROADS[road].screen_size[0],
+            "screen_height": ROADS[road].screen_size[1],
             "scaling": 5,
-            "centering_position": [
-                0.15,
-                0.5,
-            ],
+            "centering_position": list(ROADS[road].centering_position),
             "lanes_count": LANES,
             "vehicles_count": NUM_OTHER_VEHICLES,
             "controlled_vehicles": controlled_vehicles,
@@ -183,17 +180,19 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
     frame = RouteFrame(env)
     base_vehicle_s = frame.to_road(env.controlled_vehicles[0].position)[0]
 
+    lanes = getattr(env, "road_spec", ROADS["straight"]).lanes
+
     available_static = MAX_STATIC_OBSTACLES - get_live_static_obstacles(road)
     available_dynamic = MAX_DYNAMIC_OBSTACLES - get_live_dynamic_obstacles(road)
 
     # a static obstacle would block single-lane roads for good
-    if available_static > 0 and getattr(env, "road_spec", ROADS["straight"]).lanes > 1:
+    if available_static > 0 and lanes > 1:
         # this randomly generates from 1 up to MAX_STATIC_OBSTACLES obstacles
         # these look like red rectangles in the simulation
         logger.debug(f"{available_static=}")
         logger.debug(f"get_live_static_obstacles={get_live_static_obstacles(road)}")
         for _ in range(int(rng.integers(1, available_static + 1))):
-            lane_id = int(rng.integers(LANES))
+            lane_id = int(rng.integers(lanes))
             road.objects.append(
                 Obstacle(
                     road,
@@ -214,7 +213,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
             if animal_or_vehicle == 1:
                 s = base_vehicle_s + rng.uniform(100, 300)
                 position = frame.to_world(
-                    s, rng.uniform(0.0, (LANES - 1) * LANE_WIDTH)
+                    s, rng.uniform(0.0, (lanes - 1) * LANE_WIDTH)
                 )  # TODO: best way to generate starting posn?
                 velocity = frame.velocity_to_world(
                     s,
@@ -237,7 +236,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                         road,
                         frame.to_world(
                             base_vehicle_s + rng.uniform(100, 300),
-                            (LANES - 1) * LANE_WIDTH,  # must be in rightmost lane
+                            (lanes - 1) * LANE_WIDTH,  # must be in rightmost lane
                         ),
                         float(x_velocity),
                         10,  # stop interval (timesteps between stops)
@@ -304,7 +303,10 @@ def setup_scenario(
     frame = RouteFrame(env)
     s0 = frame.to_road(env.controlled_vehicles[0].position)[0]
 
+    lanes = getattr(env, "road_spec", ROADS["straight"]).lanes
     for distance, lane_id in scenario.static_obstacles:
+        if lane_id >= lanes:
+            continue
         road.objects.append(
             Obstacle(road, frame.to_world(s0 + distance, lane_id * LANE_WIDTH))
         )

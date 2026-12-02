@@ -44,8 +44,8 @@ class CurvedHighwayEnv(HighwayEnv):
                     2 * np.pi / WAVELENGTH,
                     0.0,
                     line_types=[
-                        LineType.CONTINUOUS_LINE if lane == 0 else LineType.STRIPED,
-                        LineType.CONTINUOUS_LINE if lane == LANES - 1 else LineType.NONE,
+                        LineType.CONTINUOUS if lane == 0 else LineType.STRIPED,
+                        LineType.CONTINUOUS if lane == LANES - 1 else LineType.NONE,
                     ],
                     speed_limit=30.0,
                 ),
@@ -76,6 +76,10 @@ class RoadSpec:
     # lines up behind the route's start and drives on after its end. The environment's own
     # vehicles are replaced by the platoon
     extension: float | None = None
+    # (width, height) of the render window in pixels
+    screen_size: tuple[int, int] = (1800, 300)
+    # where the followed vehicle sits in the window, as fractions of its (width, height)
+    centering_position: tuple[float, float] = (0.15, 0.5)
 
 
 ROADS = {
@@ -97,6 +101,8 @@ ROADS = {
         ],
         lanes=1,
         extension=400.0,
+        screen_size=(900, 900),
+        centering_position=(0.5, 0.5),
     ),
     # single-lane roundabout: enter from the south, take the second exit, leave to the north
     "roundabout-straight": RoadSpec(
@@ -112,6 +118,8 @@ ROADS = {
         ],
         lanes=1,
         extension=400.0,
+        screen_size=(900, 900),
+        centering_position=(0.5, 0.5),
     ),
     # single-lane roundabout: enter from the south, take the third exit, leave to the west
     "roundabout-left": RoadSpec(
@@ -129,6 +137,8 @@ ROADS = {
         ],
         lanes=1,
         extension=400.0,
+        screen_size=(900, 900),
+        centering_position=(0.5, 0.5),
     ),
     # single-lane 4-way intersection: enter from the south, turn right, leave to the east
     "intersection-right": RoadSpec(
@@ -140,6 +150,8 @@ ROADS = {
         ],
         lanes=1,
         extension=400.0,
+        screen_size=(900, 900),
+        centering_position=(0.5, 0.5),
     ),
     # single-lane 4-way intersection: enter from the south, go straight, leave to the north
     "intersection-straight": RoadSpec(
@@ -151,6 +163,8 @@ ROADS = {
         ],
         lanes=1,
         extension=400.0,
+        screen_size=(900, 900),
+        centering_position=(0.5, 0.5),
     ),
     # single-lane 4-way intersection: enter from the south, turn left, leave to the west
     "intersection-left": RoadSpec(
@@ -162,6 +176,8 @@ ROADS = {
         ],
         lanes=1,
         extension=400.0,
+        screen_size=(900, 900),
+        centering_position=(0.5, 0.5),
     ),
 }
 
