@@ -155,5 +155,7 @@ class StopAndGoObstacle(Vehicle):
             if (self.total_time - self.last_stop_start_timestep) >= self.stop_time:
                 self.state = StopAndGoState.ACCELERATING
 
+        # follow the lane's heading, so the vehicle stays in its lane on curved roads
+        self.heading = self.lane.heading_at(self.lane.local_coordinates(self.position)[0])
         self.position = self.position + self.velocity * dt
         self.on_state_update()

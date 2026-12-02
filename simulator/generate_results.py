@@ -18,14 +18,16 @@ Generates the results comparing information sharing against no sharing
 import argparse
 import math
 import os
+from dataclasses import replace
 
 import gymnasium as gym
 import numpy as np
 import pandas as pd
 from PIL import Image
-from scenario import START_SPEED, Scenario, blockage_scenario, load_scenarios
+from scenario import Scenario, blockage_scenario, load_scenarios
 import simulation
 from common import AgentMetrics
+from roads import ROADS, speed_limit
 from simulation import EpisodeResult, make_env, run_simulation
 from solver import Action
 
@@ -34,8 +36,8 @@ MODES = [(False, "No sharing"), (True, "Sharing")]
 LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 
-def run_blockage(seed: int, policy: str) -> dict[bool, EpisodeResult]:
-    scenario = blockage_scenario()
+def run_blockage(seed: int, policy: str, road: str) -> dict[bool, EpisodeResult]:
+    scenario = replace(blockage_scenario(), road=road)
     env = make_env(scenario.num_agents, render_mode="rgb_array")
     results = {
         sharing: run_simulation(
@@ -47,12 +49,13 @@ def run_blockage(seed: int, policy: str) -> dict[bool, EpisodeResult]:
     return results
 
 
-def save_blockage_visuals(seed: int, out: str, policy: str) -> None:
+def save_blockage_visuals(seed: int, out: str, policy: str, road: str) -> None:
     """One image per timestep and one animation for each mode"""
     os.makedirs(out, exist_ok=True)
-    results = run_blockage(seed, policy)
+    results = run_blockage(seed, policy, road)
     for sharing, _ in MODES:
-        name = f"blockage_{policy}_{'sharing' if sharing else 'no_sharing'}"
+        prefix = "blockage" if road == "straight" else f"blockage_{road}"
+        name = f"{prefix}_{'sharing' if sharing else 'no_sharing'}"
         frames = [Image.fromarray(frame) for frame in results[sharing].frames]
         frames[0].save(
             os.path.join(out, f"{name}.gif"),
@@ -66,23 +69,23 @@ def save_blockage_visuals(seed: int, out: str, policy: str) -> None:
     print(f"Saved frames and animations to {out}")
 
 
-def ideal_timesteps(scenario: Scenario, agent: int) -> int:
-    """Fewest planner timesteps for an agent to reach the goal, driving at top speed throughout"""
-    return math.ceil((scenario.goal_distance + agent * scenario.spacing) / START_SPEED)
+def ideal_timesteps(scenario: Scenario, agent: int, speed: float) -> int:
+    """Fewest planner timesteps for an agent to reach the goal, driving at the road's speed limit throughout"""
+    return math.ceil((scenario.goal_distance + agent * scenario.spacing) / speed)
 
 
 def summarize(
-    result: EpisodeResult, metrics: list[AgentMetrics], scenario: Scenario
+    result: EpisodeResult, metrics: list[AgentMetrics], scenario: Scenario, speed: float
 ) -> dict:
     """Episode-level outcome; the episode ends at the first crash, so per-agent outcomes after it are unknown"""
     actions = np.array(result.actions)
     delays = [
-        m.timesteps_driving - ideal_timesteps(scenario, i) if m.reached_goal else None
+        m.timesteps_driving - ideal_timesteps(scenario, i, speed) if m.reached_goal else None
         for i, m in enumerate(metrics)
     ]
     arrived = [d for d in delays if d is not None]
     all_arrived = len(arrived) == len(metrics)
-    last_ideal = ideal_timesteps(scenario, len(metrics) - 1)
+    last_ideal = ideal_timesteps(scenario, len(metrics) - 1, speed)
     return {
         "success": all(result.reached_goal) and not any(result.crashed),
         "crashed": any(result.crashed),
@@ -109,13 +112,19 @@ def summarize(
     }
 
 
-def evaluate(scenarios: list[Scenario], seeds: int, policies: list[str]) -> list[dict]:
-    envs: dict[int, gym.Env] = {}
+def evaluate(
+    scenarios: list[Scenario], seeds: int, road: str | None = None, policies: list[str] = "pomcp"
+) -> list[dict]:
+    """road: run every scenario on this road instead of its own"""
+    envs: dict[tuple, gym.Env] = {}
     rows = []
     for scenario in scenarios:
-        if scenario.num_agents not in envs:
-            envs[scenario.num_agents] = make_env(scenario.num_agents, render_mode=None)
-        env = envs[scenario.num_agents]
+        if road is not None:
+            scenario = replace(scenario, road=road)
+        key = (scenario.road, *scenario.env_config().items())
+        if key not in envs:
+            envs[key] = make_env(scenario, render_mode=None)
+        env = envs[key]
         for seed in range(seeds):
             for policy in policies:
                 for share_information in (False, True):
@@ -132,6 +141,7 @@ def evaluate(scenarios: list[Scenario], seeds: int, policies: list[str]) -> list
                             "scenario": scenario.name,
                             "seed": seed,
                             "policy": policy,
+                            "road": scenario.road,
                             "sharing": share_information,
                             "num_agents": scenario.num_agents,
                             **summarize(
@@ -156,6 +166,11 @@ def main() -> None:
     parser.add_argument("--scenarios", help="Scenario file to compare both modes on")
     parser.add_argument(
         "--seeds", type=int, default=1, help="Seeds to run per scenario"
+    )
+    parser.add_argument(
+        "--road",
+        choices=list(ROADS),
+        help="Run every scenario on this road instead of its own; the blockage visuals default to straight",
     )
     parser.add_argument(
         "--csv",
