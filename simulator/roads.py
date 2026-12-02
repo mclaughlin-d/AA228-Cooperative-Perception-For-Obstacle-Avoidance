@@ -8,11 +8,10 @@ its road network. RouteFrame measures everything along that route, as (s, d):
 - d: metres offset from the centreline of the route 
 """
 
-from dataclasses import dataclass
-from types import SimpleNamespace
+from dataclasses import dataclass, replace
 
 import numpy as np
-from common import LANE_WIDTH, LANES, TARGET_SPEEDS
+from common import LANE_WIDTH, LANES, TARGET_SPEEDS, Detection
 from gymnasium.envs.registration import register, registry
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.highway_env import HighwayEnv
@@ -336,18 +335,16 @@ def prepare_road(env: AbstractEnv) -> None:
     env.define_spaces()
 
 
-def to_road_frame(frame: RouteFrame, agent: Vehicle, detections: dict) -> tuple:
-    """
-    The agent and its detections with [x, y, vx, vy] states converted to [s, d, vs, vd], for
-    to_observation(). The x/y and vx/vy noise is the same in both directions, so sigmas don't change
-    """
+def to_road_frame(frame: RouteFrame, state: np.ndarray) -> np.ndarray:
+    """[x, y, vx, vy] converted to [s, d, vs, vd]"""
+    s, d = frame.to_road(state[0:2])
+    return np.array([s, d, *frame.velocity_to_road(s, state[2:4])])
 
-    def convert(state: np.ndarray) -> np.ndarray:
-        s, d = frame.to_road(state[0:2])
-        return np.array([s, d, *frame.velocity_to_road(s, state[2:4])])
 
-    state = convert(np.array([*agent.position, *agent.velocity]))
-    agent_in_frame = SimpleNamespace(position=state[0:2], velocity=state[2:4])
-    return agent_in_frame, {
-        index: (convert(state), sigma) for index, (state, sigma) in detections.items()
-    }
+def detection_to_road_frame(frame: RouteFrame, detection: Detection) -> Detection:
+    """
+    The detection with every state converted to [s, d, vs, vd]. The x/y and vx/vy noise is the
+    same in every direction, so the stddevs don't change
+    """
+    states = [to_road_frame(frame, state) for state in detection.obs_states]
+    return replace(detection, obs_states=np.array(states).reshape(-1, 4))
