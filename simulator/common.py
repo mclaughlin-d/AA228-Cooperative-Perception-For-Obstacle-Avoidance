@@ -21,19 +21,21 @@ class Action(IntEnum):
 
 
 class DelayType(IntEnum):
-    NONE = 0        # No delay applied
-    UNIFORM = 1     # All observations are delayed for same number of timesteps
-    RANDOM = 2      # Random delay is applied
-    DISTANCE = 3    # Delay proportional to distance is applied
+    NONE = 0  # No delay applied
+    UNIFORM = 1  # All observations are delayed for same number of timesteps
+    RANDOM = 2  # Random delay is applied
+    DISTANCE = 3  # Delay proportional to distance is applied
 
 
 @dataclass
 class Detection:
-    vehicle_id: int         # ID of the vehicle making the observations
-    object_ids: list[int]   # list of observed bodies (UUIDs)
+    vehicle_id: int  # ID of the vehicle making the observations
+    object_ids: list[int]  # list of observed bodies (UUIDs)
     obs_states: np.ndarray  # list of observations (indexes match with object_ids)
-    obs_stddevs: np.ndarray # stddevs of each observation (indexes match with object_ids)
-    timestamp: int          # simulation timestep the detection was made
+    obs_stddevs: (
+        np.ndarray
+    )  # stddevs of each observation (indexes match with object_ids)
+    timestamp: int  # simulation timestep the detection was made
 
 
 # action -> (speed index change (vx), lane change (vy))

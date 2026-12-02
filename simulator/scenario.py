@@ -47,6 +47,14 @@ class Scenario:
     goal_distance: float = 300.0
     max_timesteps: int = 60  # timesteps before the episode is abandoned
 
+    def env_config(self) -> dict:
+        """The highway-env settings this scenario needs; scenarios with equal configs can share an env"""
+        return {
+            "lanes_count": self.num_lanes,
+            "vehicles_count": self.num_traffic_vehicles,
+            "controlled_vehicles": self.num_agents,
+        }
+
     def reward(self, ego: np.ndarray, prev_lane: int, crashed: bool) -> float:
         """
         The planner's reward for one imagined step.

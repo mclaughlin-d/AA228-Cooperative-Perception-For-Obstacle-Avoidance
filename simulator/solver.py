@@ -189,7 +189,9 @@ class POMCP:
         dx = objects[:, 0] - ego[0]
         ahead = (dx > 0) & (dx < LOOKAHEAD_X)
         lane_of = np.rint(objects[:, 1] / LANE_WIDTH)
-        obs_bucket = tuple(bool(np.any(ahead & (lane_of == l))) for l in range(self.lanes))
+        obs_bucket = tuple(
+            bool(np.any(ahead & (lane_of == l))) for l in range(self.lanes)
+        )
 
         # From gym env.step() -> observation, reward, terminal, truncated, _
         return obs_bucket, reward, crashed, False, {}

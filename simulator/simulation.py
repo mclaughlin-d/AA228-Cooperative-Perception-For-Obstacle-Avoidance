@@ -98,9 +98,7 @@ def make_env(scenario: Scenario, render_mode: str | None = "human") -> gym.Env:
                 0.15,
                 0.5,
             ],
-            "lanes_count": scenario.num_lanes,
-            "vehicles_count": scenario.num_traffic_vehicles,
-            "controlled_vehicles": scenario.num_agents,
+            **scenario.env_config(),
             "offscreen_rendering": render_mode != "human",
             "observation": {
                 "type": "MultiAgentObservation",
@@ -154,7 +152,9 @@ def add_obstacles(
     base_vehicle_x = float(env.controlled_vehicles[0].position[0])
 
     available_static = scenario.max_static_obstacles - get_live_static_obstacles(road)
-    available_dynamic = scenario.max_dynamic_obstacles - get_live_dynamic_obstacles(road)
+    available_dynamic = scenario.max_dynamic_obstacles - get_live_dynamic_obstacles(
+        road
+    )
 
     if available_static > 0:
         # this randomly generates from 1 up to max_static_obstacles obstacles
@@ -164,7 +164,13 @@ def add_obstacles(
         for _ in range(int(rng.integers(1, available_static + 1))):
             lane = road.network.get_lane(("0", "1", int(rng.integers(lanes))))
             road.objects.append(
-                Obstacle(road, lane.position(base_vehicle_x + rng.uniform(*scenario.obstacle_spawn_distance), 0))
+                Obstacle(
+                    road,
+                    lane.position(
+                        base_vehicle_x + rng.uniform(*scenario.obstacle_spawn_distance),
+                        0,
+                    ),
+                )
             )
         logger.debug(f"get_live_static_obstacles={get_live_static_obstacles(road)}")
 
@@ -180,11 +186,20 @@ def add_obstacles(
                     AnimalObstacle(
                         road,
                         [
-                            base_vehicle_x + rng.uniform(*scenario.obstacle_spawn_distance),
+                            base_vehicle_x
+                            + rng.uniform(*scenario.obstacle_spawn_distance),
                             rng.uniform(0.0, (lanes - 1) * LANE_WIDTH),
                         ],  # TODO: best way to generate starting posn?
-                        float(rng.integers(-scenario.max_animal_x_vel, scenario.max_animal_x_vel)),
-                        float(rng.integers(-scenario.max_animal_y_vel, scenario.max_animal_y_vel)),
+                        float(
+                            rng.integers(
+                                -scenario.max_animal_x_vel, scenario.max_animal_x_vel
+                            )
+                        ),
+                        float(
+                            rng.integers(
+                                -scenario.max_animal_y_vel, scenario.max_animal_y_vel
+                            )
+                        ),
                         rng,
                     )
                 )
@@ -196,7 +211,11 @@ def add_obstacles(
                 road.vehicles.append(
                     StopAndGoObstacle(
                         road,
-                        lane.position(base_vehicle_x + rng.uniform(*scenario.obstacle_spawn_distance), 0),
+                        lane.position(
+                            base_vehicle_x
+                            + rng.uniform(*scenario.obstacle_spawn_distance),
+                            0,
+                        ),
                         float(x_velocity),
                         10,  # stop interval (timesteps between stops)
                         20,  # stop time (timesteps vehicle stops for)

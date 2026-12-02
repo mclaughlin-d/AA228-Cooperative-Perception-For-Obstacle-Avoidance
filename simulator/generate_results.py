@@ -105,10 +105,10 @@ def summarize(
 
 
 def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
-    envs: dict[tuple[int, int, int], gym.Env] = {}
+    envs: dict[tuple, gym.Env] = {}
     rows = []
     for scenario in scenarios:
-        key = (scenario.num_agents, scenario.num_lanes, scenario.num_traffic_vehicles)
+        key = tuple(scenario.env_config().items())
         if key not in envs:
             envs[key] = make_env(scenario, render_mode=None)
         env = envs[key]

@@ -13,7 +13,7 @@ SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
-ACCELERATION_NOISE = 2.0 # TODO: tune this value?
+ACCELERATION_NOISE = 2.0  # TODO: tune this value?
 # belief setting, not sensor: floor on the std dev of [x, y, vx, vy] the belief scores
 # detections with
 MIN_SIGMA = np.array([0.1, 0.1, 0.5, 0.5])
@@ -213,7 +213,7 @@ def share(
 
         observation_age = ((timestep - timestamps) * dt)[:, None]
 
-        # TODO: consider filtering observations so only the newest observation of each object is 
+        # TODO: consider filtering observations so only the newest observation of each object is
         # included. At least, investigate how this changes behavior
 
         # update belief of state proportional to time, using believed velocity
@@ -221,13 +221,15 @@ def share(
 
         # update position uncertainty quadratically with respect to time and velocity
         sigmas[:, 0:2] = (
-            sigmas[:, 0:2]**2
-            + sigmas[:, 2:4]**2 * observation_age**2
-            + ACCELERATION_NOISE * observation_age**3 /3
+            sigmas[:, 0:2] ** 2
+            + sigmas[:, 2:4] ** 2 * observation_age**2
+            + ACCELERATION_NOISE * observation_age**3 / 3
         ) ** (1 / 2)
 
         # update velocity variance linearly with time
-        sigmas[:, 2:4] = (sigmas[:, 2:4]**2 + ACCELERATION_NOISE * observation_age) ** (1 / 2)
+        sigmas[:, 2:4] = (
+            sigmas[:, 2:4] ** 2 + ACCELERATION_NOISE * observation_age
+        ) ** (1 / 2)
 
         fused[obj_id] = sensor.fuse(list(zip(states, sigmas)))
 
