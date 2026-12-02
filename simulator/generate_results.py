@@ -15,6 +15,7 @@ Generates the results comparing information sharing against no sharing
 import argparse
 import math
 import os
+from dataclasses import replace
 
 import gymnasium as gym
 import numpy as np
@@ -33,8 +34,8 @@ LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 
 def run_blockage(seed: int, road: str) -> dict[bool, EpisodeResult]:
-    scenario = blockage_scenario()
-    env = make_env(scenario.num_agents, render_mode="rgb_array", road=road)
+    scenario = replace(blockage_scenario(), road=road)
+    env = make_env(scenario, render_mode="rgb_array")
     results = {
         sharing: run_simulation(env, seed, scenario, share_information=sharing)
         for sharing, _ in MODES
@@ -106,15 +107,19 @@ def summarize(
     }
 
 
-def evaluate(scenarios: list[Scenario], seeds: int, road: str) -> list[dict]:
-    envs: dict[int, gym.Env] = {}
+def evaluate(
+    scenarios: list[Scenario], seeds: int, road: str | None = None
+) -> list[dict]:
+    """road: run every scenario on this road instead of its own"""
+    envs: dict[tuple, gym.Env] = {}
     rows = []
     for scenario in scenarios:
-        if scenario.num_agents not in envs:
-            envs[scenario.num_agents] = make_env(
-                scenario.num_agents, render_mode=None, road=road
-            )
-        env = envs[scenario.num_agents]
+        if road is not None:
+            scenario = replace(scenario, road=road)
+        key = (scenario.road, *scenario.env_config().items())
+        if key not in envs:
+            envs[key] = make_env(scenario, render_mode=None)
+        env = envs[key]
         for seed in range(seeds):
             for share_information in (False, True):
                 result = run_simulation(
@@ -123,6 +128,7 @@ def evaluate(scenarios: list[Scenario], seeds: int, road: str) -> list[dict]:
                 rows.append(
                     {
                         "scenario": scenario.name,
+                        "road": scenario.road,
                         "seed": seed,
                         "sharing": share_information,
                         "num_agents": scenario.num_agents,
@@ -153,7 +159,9 @@ def main() -> None:
         "--seeds", type=int, default=1, help="Seeds to run per scenario"
     )
     parser.add_argument(
-        "--road", choices=list(ROADS), default="straight", help="Road geometry"
+        "--road",
+        choices=list(ROADS),
+        help="Run every scenario on this road instead of its own; the blockage visuals default to straight",
     )
     parser.add_argument(
         "--csv",
@@ -165,7 +173,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    save_blockage_visuals(args.seed, args.out, args.road)
+    save_blockage_visuals(args.seed, args.out, args.road or "straight")
 
     if args.scenarios:
         results = pd.DataFrame(evaluate(load_scenarios(args.scenarios), args.seeds, args.road))

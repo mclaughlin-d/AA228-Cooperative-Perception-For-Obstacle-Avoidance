@@ -11,11 +11,12 @@ Generate a random test set with:
 
 import argparse
 import json
+import math
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
-from common import LANES, LANE_WIDTH, TARGET_SPEEDS
+from common import LANE_WIDTH, TARGET_SPEEDS
 from roads import ROADS
 
 # m/s; the platoon cruises at top speed, otherwise followers break formation to overtake the lead
@@ -28,12 +29,48 @@ class Scenario:
     num_agents: int = 3
     spacing: float = 20.0  # metres between consecutive agents
     start_lane: int = 1
+    road: str = "straight"  # key of roads.ROADS
+    num_traffic_vehicles: int = 0  # other cars driving the same way
+    spawn_random_obstacles: bool = False
+    # random obstacle spawning, used when spawn_random_obstacles is on
+    max_static_obstacles: int = 3
+    max_dynamic_obstacles: int = 3  # animals and stop-and-go cars
+    respawn_every_n_timesteps: int = 10
+    # (min, max) meters ahead of the lead vehicle that obstacles appear
+    obstacle_spawn_distance: tuple[float, float] = (100.0, 300.0)
+    max_animal_x_vel: int = 5
+    max_animal_y_vel: int = 5
     # (metres ahead of the lead vehicle's start, lane)
     static_obstacles: list[tuple[float, int]] = field(default_factory=list)
     # (metres ahead of the lead vehicle's start, y, vx, vy) at the moment the lead would arrive at START_SPEED
     animals: list[tuple[float, float, float, float]] = field(default_factory=list)
     # the episode ends once every agent is this far past the lead vehicle's start
     goal_distance: float = 300.0
+    max_timesteps: int = 60  # timesteps before the episode is abandoned
+
+    def env_config(self) -> dict:
+        """The highway-env settings this scenario needs; scenarios with equal configs can share an env"""
+        return {
+            "lanes_count": ROADS[self.road].lanes,
+            "vehicles_count": self.num_traffic_vehicles,
+            "controlled_vehicles": self.num_agents,
+        }
+
+    def reward(self, ego: np.ndarray, prev_lane: int, crashed: bool) -> float:
+        """
+        The planner's reward for one imagined step.
+
+        ego: this vehicle's [x, y, vx, vy] after the step
+        prev_lane: its lane before the step
+        crashed: whether the step crashed
+        """
+        if crashed:
+            return -20.0
+        lane = round(ego[1] / LANE_WIDTH)
+        slow_penalty = -0.5 if ego[2] < 10 else 0.0
+        speed_reward = ego[2] / TARGET_SPEEDS[-1]
+        lane_change_reward = -0.1 * abs(lane - prev_lane)
+        return float(slow_penalty + speed_reward + lane_change_reward)
 
 
 def blockage_scenario(distance: float = 150.0) -> Scenario:
@@ -41,9 +78,20 @@ def blockage_scenario(distance: float = 150.0) -> Scenario:
     return Scenario(name="blockage", static_obstacles=[(distance, 1), (distance, 2)])
 
 
+def highway_scenario() -> Scenario:
+    """One-way highway where random obstacles keep appearing ahead; runs until max_timesteps"""
+    return Scenario(
+        name="highway",
+        spawn_random_obstacles=True,
+        goal_distance=math.inf,
+        max_timesteps=1000,
+    )
+
+
 def random_scenario(
-    rng: np.random.Generator, name: str, lanes: int = LANES
+    rng: np.random.Generator, name: str, road: str = Scenario.road
 ) -> Scenario:
+    lanes = ROADS[road].lanes
     static_obstacles = []
     distance = rng.uniform(100.0, 150.0)
     for _ in range(int(rng.integers(1, 4))):
@@ -53,7 +101,7 @@ def random_scenario(
             static_obstacles += [
                 (round(float(distance), 1), int(lane)) for lane in sorted(blocked)
             ]
-        distance += rng.uniform(80.0, 150.0)
+            distance += rng.uniform(80.0, 150.0)
 
     animals = [
         (
@@ -67,6 +115,7 @@ def random_scenario(
 
     return Scenario(
         name=name,
+        road=road,
         num_agents=int(rng.integers(2, 5)),
         spacing=round(float(rng.uniform(15.0, 40.0)), 1),
         start_lane=int(rng.integers(lanes)),
@@ -82,17 +131,18 @@ def save_scenarios(scenarios: list[Scenario], path: str) -> None:
 
 
 def load_scenarios(path: str) -> list[Scenario]:
+    """Fields missing from the file (older test sets) take their Scenario defaults"""
+    scenarios = []
     with open(path) as f:
-        return [
-            Scenario(
-                **{
-                    **s,
-                    "static_obstacles": [tuple(o) for o in s["static_obstacles"]],
-                    "animals": [tuple(a) for a in s["animals"]],
-                }
-            )
-            for s in json.load(f)
-        ]
+        for s in json.load(f):
+            # JSON stores tuples as lists
+            s["static_obstacles"] = [tuple(o) for o in s["static_obstacles"]]
+            s["animals"] = [tuple(a) for a in s["animals"]]
+            s.pop("num_lanes", None)  # now set by the road
+            if "obstacle_spawn_distance" in s:
+                s["obstacle_spawn_distance"] = tuple(s["obstacle_spawn_distance"])
+            scenarios.append(Scenario(**s))
+    return scenarios
 
 
 def main() -> None:
@@ -106,9 +156,8 @@ def main() -> None:
     args = parser.parse_args()
 
     rng = np.random.default_rng(args.seed)
-    lanes = ROADS[args.road].lanes
     scenarios = [
-        random_scenario(rng, f"random_{args.seed}_{i}", lanes)
+        random_scenario(rng, f"random_{args.seed}_{i}", args.road)
         for i in range(args.count)
     ]
     save_scenarios(scenarios, args.out)

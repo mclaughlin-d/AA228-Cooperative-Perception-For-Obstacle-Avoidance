@@ -11,7 +11,7 @@ its road network. RouteFrame measures everything along that route, as (s, d):
 from dataclasses import dataclass, replace
 
 import numpy as np
-from common import LANE_WIDTH, LANES, TARGET_SPEEDS, Detection
+from common import LANE_WIDTH, TARGET_SPEEDS, Detection
 from gymnasium.envs.registration import register, registry
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.highway_env import HighwayEnv
@@ -33,7 +33,8 @@ class CurvedHighwayEnv(HighwayEnv):
 
     def _create_road(self) -> None:
         net = RoadNetwork()
-        for lane in range(LANES):
+        lanes = self.config["lanes_count"]
+        for lane in range(lanes):
             net.add_lane(
                 "0",
                 "1",
@@ -45,7 +46,7 @@ class CurvedHighwayEnv(HighwayEnv):
                     0.0,
                     line_types=[
                         LineType.CONTINUOUS if lane == 0 else LineType.STRIPED,
-                        LineType.CONTINUOUS if lane == LANES - 1 else LineType.NONE,
+                        LineType.CONTINUOUS if lane == lanes - 1 else LineType.NONE,
                     ],
                     speed_limit=30.0,
                 ),
@@ -70,7 +71,7 @@ class RoadSpec:
     # (from node, to node) of every road segment the platoon drives, in order
     route: list[tuple[str, str]]
     # lanes the planner may use; 1 means it only chooses speeds
-    lanes: int = LANES
+    lanes: int = 3
     # None: keep the environment's own vehicles and spawn point (the highway environments)
     # otherwise: metres of straight road added before and after the route, where the platoon
     # lines up behind the route's start and drives on after its end. The environment's own
@@ -304,6 +305,11 @@ def extend_route(network: RoadNetwork, spec: RoadSpec) -> None:
                 speed_limit=lane.speed_limit,
             ),
         )
+
+
+def num_lanes(env: AbstractEnv) -> int:
+    spec = getattr(env, "road_spec", ROADS["straight"])
+    return spec.lanes
 
 
 def speed_limit(env: AbstractEnv) -> float:

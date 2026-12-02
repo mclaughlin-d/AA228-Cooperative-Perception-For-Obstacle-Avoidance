@@ -4,7 +4,7 @@ import logging
 import math
 import random
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import cast
 
 import gymnasium as gym
@@ -12,7 +12,6 @@ import numpy as np
 from belief import FactoredBelief
 from common import (
     LANE_WIDTH,
-    LANES,
     STOP_AND_GO_ACCEL_FACTOR,
     TARGET_SPEEDS,
     AgentMetrics,
@@ -32,33 +31,24 @@ from roads import (
     ROADS,
     RouteFrame,
     detection_to_road_frame,
+    num_lanes,
     prepare_road,
     speed_limit,
     to_road_frame,
 )
 from perception import GaussianObservation, body_id, sense, share, true_state
-from scenario import START_SPEED, Scenario, blockage_scenario
+from scenario import START_SPEED, Scenario, blockage_scenario, highway_scenario
 from solver import POMCP, Action, idle_biased_policy
 
 logger = logging.getLogger(__name__)
 
 # knobs for the simulation
 NUM_EPISODES = 2
-NUM_STEPS = 1000
-SCENARIO_TIME_LIMIT = 60  # timesteps before a scenario episode is abandoned
-NUM_OTHER_VEHICLES = 0
 
-MAX_STATIC_OBSTACLES = 3
-MAX_DYNAMIC_OBSTACLES = 3
-
-RESPAWN_EVERY_N_TIMESTEPS = 10
 OFF_SCREEN_X_DISTANCE: int = 50
 OFF_SCREEN_Y_DISTANCE: int = 10
 
 MAX_TIMESTEPS_STUCK = 20
-
-MAX_ANIMAL_X_VEL = 5
-MAX_ANIMAL_Y_VEL = 5
 
 UNIFORM_DELAY_TICKS = 1  # UNIFORM: delay by this many ticks TODO make command-line arg
 MAX_RANDOM_DELAY_TICKS = 3  # RANDOM: delay is drawn from {0, ..., this}
@@ -85,20 +75,16 @@ latest_received: dict[int, dict[int, Detection]] = {}
 # By default, the agents are placed far apart in the simulation when multiple agents are used
 # this function moves them closer together, so it more closely resembles our desired "fleet"
 def place_agents_together(
-    base_env: AbstractEnv,
-    spacing: float = 20.0,
-    same_lane: bool = True,
-    clear: float = 30.0,
-    start_lane: int | None = None,
+    base_env: AbstractEnv, scenario: Scenario, clear: float = 30.0
 ) -> None:
     road = cast(Road, base_env.road)
     agents = base_env.controlled_vehicles
+    spacing = scenario.spacing
     frame = RouteFrame(base_env)
     s0 = frame.to_road(agents[0].position)[0]
-    lane0 = int(agents[0].lane_index[2]) if start_lane is None else start_lane
+    lane_id = min(scenario.start_lane, num_lanes(base_env) - 1)
 
     for i, v in enumerate(agents):
-        lane_id = lane0 if same_lane else (lane0 + i) % getattr(base_env, "road_spec", ROADS["straight"]).lanes
         s = s0 - i * spacing
         index = frame.lane_index_at(s, lane_id)
         v.position = frame.to_world(s, lane_id * LANE_WIDTH)
@@ -114,11 +100,8 @@ def place_agents_together(
     road.objects[:] = [o for o in road.objects if keep(o)]
 
 
-def make_env(
-    controlled_vehicles: int = 1,
-    render_mode: str | None = "human",
-    road: str = "straight",
-) -> gym.Env:
+def make_env(scenario: Scenario, render_mode: str | None = "human") -> gym.Env:
+    road = scenario.road
     env = gym.make(
         ROADS[road].env_id,
         config={
@@ -126,15 +109,13 @@ def make_env(
             "screen_height": ROADS[road].screen_size[1],
             "scaling": 5,
             "centering_position": list(ROADS[road].centering_position),
-            "lanes_count": LANES,
-            "vehicles_count": NUM_OTHER_VEHICLES,
-            "controlled_vehicles": controlled_vehicles,
+            **scenario.env_config(),
             "offscreen_rendering": render_mode != "human",
             "observation": {
                 "type": "MultiAgentObservation",
                 "observation_config": {
                     "type": "Kinematics",
-                    "vehicles_count": NUM_OTHER_VEHICLES,
+                    "vehicles_count": scenario.num_traffic_vehicles,
                     # names the features used in observation
                     # here, we observe whether or not grid is occupied, as well as
                     # motion features (velocity and angle)
@@ -175,19 +156,22 @@ def get_live_dynamic_obstacles(road: Road) -> int:
     return sum(isinstance(v, AnimalObstacle) for v in road.vehicles)
 
 
-def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
+def add_obstacles(
+    env: AbstractEnv, scenario: Scenario, rng: np.random.Generator
+) -> None:
     road = cast(Road, env.road)
+    lanes = num_lanes(env)
     frame = RouteFrame(env)
     base_vehicle_s = frame.to_road(env.controlled_vehicles[0].position)[0]
 
-    lanes = getattr(env, "road_spec", ROADS["straight"]).lanes
-
-    available_static = MAX_STATIC_OBSTACLES - get_live_static_obstacles(road)
-    available_dynamic = MAX_DYNAMIC_OBSTACLES - get_live_dynamic_obstacles(road)
+    available_static = scenario.max_static_obstacles - get_live_static_obstacles(road)
+    available_dynamic = scenario.max_dynamic_obstacles - get_live_dynamic_obstacles(
+        road
+    )
 
     # a static obstacle would block single-lane roads for good
     if available_static > 0 and lanes > 1:
-        # this randomly generates from 1 up to MAX_STATIC_OBSTACLES obstacles
+        # this randomly generates from 1 up to max_static_obstacles obstacles
         # these look like red rectangles in the simulation
         logger.debug(f"{available_static=}")
         logger.debug(f"get_live_static_obstacles={get_live_static_obstacles(road)}")
@@ -197,7 +181,8 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                 Obstacle(
                     road,
                     frame.to_world(
-                        base_vehicle_s + rng.uniform(100, 300), lane_id * LANE_WIDTH
+                        base_vehicle_s + rng.uniform(*scenario.obstacle_spawn_distance),
+                        lane_id * LANE_WIDTH,
                     ),
                 )
             )
@@ -206,12 +191,12 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
     if available_dynamic > 0:
         logger.debug(f"{available_dynamic=}")
         logger.debug(f"get_live_dynamic_obstacles={get_live_dynamic_obstacles(road)}")
-        # this randomly generates from 1 up to MAX_DYNAMIC_OBSTACLES obstacles
+        # this randomly generates from 1 up to max_dynamic_obstacles obstacles
         for _ in range(int(rng.integers(1, available_dynamic + 1))):
             animal_or_vehicle = int(rng.integers(1, 3))
 
             if animal_or_vehicle == 1:
-                s = base_vehicle_s + rng.uniform(100, 300)
+                s = base_vehicle_s + rng.uniform(*scenario.obstacle_spawn_distance)
                 position = frame.to_world(
                     s, rng.uniform(0.0, (lanes - 1) * LANE_WIDTH)
                 )  # TODO: best way to generate starting posn?
@@ -219,8 +204,16 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                     s,
                     np.array(
                         [
-                            float(rng.integers(-1 * MAX_ANIMAL_X_VEL, MAX_ANIMAL_X_VEL)),
-                            float(rng.integers(-1 * MAX_ANIMAL_Y_VEL, MAX_ANIMAL_Y_VEL)),
+                            float(
+                                rng.integers(
+                                    -scenario.max_animal_x_vel, scenario.max_animal_x_vel
+                                )
+                            ),
+                            float(
+                                rng.integers(
+                                    -scenario.max_animal_y_vel, scenario.max_animal_y_vel
+                                )
+                            ),
                         ]
                     ),
                 )
@@ -235,7 +228,7 @@ def add_obstacles(env: AbstractEnv, rng: np.random.Generator) -> None:
                     StopAndGoObstacle(
                         road,
                         frame.to_world(
-                            base_vehicle_s + rng.uniform(100, 300),
+                            base_vehicle_s + rng.uniform(*scenario.obstacle_spawn_distance),
                             (lanes - 1) * LANE_WIDTH,  # must be in rightmost lane
                         ),
                         float(x_velocity),
@@ -291,11 +284,7 @@ def setup_scenario(
     env: AbstractEnv, scenario: Scenario, rng: np.random.Generator, speed: float
 ) -> float:
     """Places the platoon and the scenario's obstacles, returns the goal's distance along the route"""
-    place_agents_together(
-        env,
-        spacing=scenario.spacing,
-        start_lane=min(scenario.start_lane, getattr(env, "road_spec", ROADS["straight"]).lanes - 1),
-    )
+    place_agents_together(env, scenario)
     road = cast(Road, env.road)
     for v in env.controlled_vehicles:
         v.speed = v.target_speed = speed
@@ -303,7 +292,7 @@ def setup_scenario(
     frame = RouteFrame(env)
     s0 = frame.to_road(env.controlled_vehicles[0].position)[0]
 
-    lanes = getattr(env, "road_spec", ROADS["straight"]).lanes
+    lanes = num_lanes(env)
     for distance, lane_id in scenario.static_obstacles:
         if lane_id >= lanes:
             continue
@@ -440,7 +429,7 @@ def record_state(env: gym.Env, result: EpisodeResult) -> None:
 def run_simulation(
     env: gym.Env,
     seed: int,
-    scenario: Scenario | None = None,
+    scenario: Scenario,
     share_information: bool = False,
     delay_type: DelayType = DelayType.NONE,
     calculate_metrics: bool = False,
@@ -458,14 +447,9 @@ def run_simulation(
         v.target_speeds = np.array([s for s in TARGET_SPEEDS if s <= speed], dtype=float)
     sensor_rng = np.random.default_rng([seed, RNG_SENSOR])
 
-    if scenario is None:
-        place_agents_together(base_env)
-        goal_s = math.inf
-        max_steps = NUM_STEPS
-    else:
-        goal_s = setup_scenario(base_env, scenario, rng, speed)
-        # slower roads get proportionally more time
-        max_steps = math.ceil(SCENARIO_TIME_LIMIT * TARGET_SPEEDS[-1] / speed)
+    goal_s = setup_scenario(base_env, scenario, rng, speed)
+    # slower roads get proportionally more time
+    max_steps = math.ceil(scenario.max_timesteps * TARGET_SPEEDS[-1] / speed)
     simulation_terminated = False
     timestep = 0
 
@@ -491,8 +475,8 @@ def run_simulation(
         env=env,
         rollout_policy=idle_biased_policy,
         seed=[seed, RNG_PLANNER],
-        lanes=getattr(base_env, "road_spec", ROADS["straight"]).lanes,
         max_speed=speed,
+        reward=scenario.reward,
     )
 
     agents = base_env.controlled_vehicles
@@ -515,11 +499,14 @@ def run_simulation(
     record_state(env, result)
 
     while not simulation_terminated:
-        if scenario is None:
+        if scenario.spawn_random_obstacles:
             cleanup_obstacles(base_env)
 
-        if scenario is None and timestep % RESPAWN_EVERY_N_TIMESTEPS == 0:
-            add_obstacles(base_env, rng)
+        if (
+            scenario.spawn_random_obstacles
+            and timestep % scenario.respawn_every_n_timesteps == 0
+        ):
+            add_obstacles(base_env, scenario, rng)
 
         detections = sense(base_env, sensor, sensor_rng, timestep)
         if share_information:
@@ -662,9 +649,12 @@ def main() -> None:
     )
 
     args = parser.parse_args()
-    scenario = blockage_scenario() if args.blockage else None
-    num_agents = scenario.num_agents if scenario else args.controlled_vehicles
-    env = make_env(controlled_vehicles=num_agents, road=args.road)
+    if args.blockage:
+        scenario = blockage_scenario()
+    else:
+        scenario = replace(highway_scenario(), num_agents=args.controlled_vehicles)
+    scenario = replace(scenario, road=args.road)
+    env = make_env(scenario)
     seed = args.seed
     print(f"Starting base {seed=}")
 
