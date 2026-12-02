@@ -8,6 +8,9 @@ Generates the results comparing information sharing against no sharing
     python scenario.py --count 50 --seed 0 --out scenarios.json
     python generate_results.py --scenarios scenarios.json
         also runs every scenario in both modes and saves the outcomes and a summary as csv
+
+    python generate_results.py --scenarios scenarios.json --policies pomcp rule
+        does the above for both the POMCP solver and the rule-based policy
 """
 # NOTE: I generated this code with Claude
 # It is purely non-behavioral, used for the purposes of interpreting the results.
@@ -31,23 +34,25 @@ MODES = [(False, "No sharing"), (True, "Sharing")]
 LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 
-def run_blockage(seed: int) -> dict[bool, EpisodeResult]:
+def run_blockage(seed: int, policy: str) -> dict[bool, EpisodeResult]:
     scenario = blockage_scenario()
     env = make_env(scenario.num_agents, render_mode="rgb_array")
     results = {
-        sharing: run_simulation(env, seed, scenario, share_information=sharing)
+        sharing: run_simulation(
+            env, seed, scenario, share_information=sharing, policy=policy
+        )
         for sharing, _ in MODES
     }
     env.close()
     return results
 
 
-def save_blockage_visuals(seed: int, out: str) -> None:
+def save_blockage_visuals(seed: int, out: str, policy: str) -> None:
     """One image per timestep and one animation for each mode"""
     os.makedirs(out, exist_ok=True)
-    results = run_blockage(seed)
+    results = run_blockage(seed, policy)
     for sharing, _ in MODES:
-        name = f"blockage_{'sharing' if sharing else 'no_sharing'}"
+        name = f"blockage_{policy}_{'sharing' if sharing else 'no_sharing'}"
         frames = [Image.fromarray(frame) for frame in results[sharing].frames]
         frames[0].save(
             os.path.join(out, f"{name}.gif"),
@@ -104,7 +109,7 @@ def summarize(
     }
 
 
-def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
+def evaluate(scenarios: list[Scenario], seeds: int, policies: list[str]) -> list[dict]:
     envs: dict[int, gym.Env] = {}
     rows = []
     for scenario in scenarios:
@@ -112,17 +117,28 @@ def evaluate(scenarios: list[Scenario], seeds: int) -> list[dict]:
             envs[scenario.num_agents] = make_env(scenario.num_agents, render_mode=None)
         env = envs[scenario.num_agents]
         for seed in range(seeds):
-            for share_information in (False, True):
-                result = run_simulation(env, seed, scenario, share_information)
-                rows.append(
-                    {
-                        "scenario": scenario.name,
-                        "seed": seed,
-                        "sharing": share_information,
-                        "num_agents": scenario.num_agents,
-                        **summarize(result, simulation.episode_metrics[-1], scenario),
-                    }
-                )
+            for policy in policies:
+                for share_information in (False, True):
+                    result = run_simulation(
+                        env,
+                        seed,
+                        scenario,
+                        share_information,
+                        calculate_metrics=True,
+                        policy=policy,
+                    )
+                    rows.append(
+                        {
+                            "scenario": scenario.name,
+                            "seed": seed,
+                            "policy": policy,
+                            "sharing": share_information,
+                            "num_agents": scenario.num_agents,
+                            **summarize(
+                                result, simulation.episode_metrics[-1], scenario
+                            ),
+                        }
+                    )
         print(f"Finished {scenario.name}", flush=True)
     for env in envs.values():
         env.close()
@@ -149,14 +165,24 @@ def main() -> None:
     parser.add_argument(
         "--summary", default="summary.csv", help="Where the averages per mode are saved"
     )
+    parser.add_argument(
+        "--policies",
+        nargs="+",
+        choices=["pomcp", "rule"],
+        default=["pomcp"],
+        help="Decision makers to compare",
+    )
     args = parser.parse_args()
 
-    save_blockage_visuals(args.seed, args.out)
+    for policy in args.policies:
+        save_blockage_visuals(args.seed, args.out, policy)
 
     if args.scenarios:
-        results = pd.DataFrame(evaluate(load_scenarios(args.scenarios), args.seeds))
+        results = pd.DataFrame(
+            evaluate(load_scenarios(args.scenarios), args.seeds, args.policies)
+        )
         results.to_csv(args.csv, index=False)
-        by_mode = results.groupby("sharing")
+        by_mode = results.groupby(["policy", "sharing"])
         summary = by_mode[
             [
                 "success",

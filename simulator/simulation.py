@@ -29,6 +29,7 @@ from highway_env.vehicle.objects import Obstacle
 from motion import ConstantVelocityMotion
 from obstacle import AnimalObstacle, StopAndGoObstacle
 from perception import GaussianObservation, body_id, sense, share, true_state
+from rule_policy import RuleBasedPolicy
 from scenario import START_SPEED, Scenario, blockage_scenario
 from solver import POMCP, Action, idle_biased_policy
 
@@ -403,6 +404,7 @@ def run_simulation(
     share_information: bool = False,
     delay_type: DelayType = DelayType.NONE,
     calculate_metrics: bool = False,
+    policy: str = "pomcp",
 ) -> EpisodeResult:
     observations, info = env.reset(seed=seed)
     base_env = cast(AbstractEnv, env.unwrapped)
@@ -438,11 +440,14 @@ def run_simulation(
     max_speeds: list[float] = [0.0 for _ in base_env.controlled_vehicles]
     start_x: list[float] = [v.position[0] for v in base_env.controlled_vehicles]
 
-    planner = POMCP(
-        env=env,
-        rollout_policy=idle_biased_policy,
-        seed=[seed, RNG_PLANNER],
-    )
+    if policy == "rule":
+        planner = RuleBasedPolicy(dt=1.0 / env.unwrapped.config["policy_frequency"])
+    else:
+        planner = POMCP(
+            env=env,
+            rollout_policy=idle_biased_policy,
+            seed=[seed, RNG_PLANNER],
+        )
 
     agents = base_env.controlled_vehicles
 
@@ -594,6 +599,12 @@ def main() -> None:
         default="none",
         help="Type of delay. Options are ('none', 'uniform', 'random', 'distance').",
     )
+    parser.add_argument(
+        "--policy",
+        choices=["pomcp", "rule"],
+        default="pomcp",
+        help="Decision maker for every agent",
+    )
 
     args = parser.parse_args()
     scenario = blockage_scenario() if args.blockage else None
@@ -611,6 +622,7 @@ def main() -> None:
             share_information=args.share,
             delay_type=convert_to_delaytype(args.delay_type),
             calculate_metrics=args.print_metrics,
+            policy=args.policy,
         )
 
     if args.print_metrics is True:
