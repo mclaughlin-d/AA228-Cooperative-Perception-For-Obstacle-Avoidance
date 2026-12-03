@@ -317,6 +317,20 @@ def setup_scenario(
             )
         )
 
+    for distance, lane_id, x_velocity in scenario.stop_and_go:
+        if lane_id >= lanes:
+            continue
+        road.vehicles.append(
+            StopAndGoObstacle(
+                road,
+                frame.to_world(s0 + distance, lane_id * LANE_WIDTH),
+                float(x_velocity),
+                10,  # stop interval (timesteps between stops)
+                20,  # stop time (timesteps vehicle stops for)
+                float(x_velocity) * STOP_AND_GO_ACCEL_FACTOR,
+            )
+        )
+
     return s0 + scenario.goal_distance
 
 

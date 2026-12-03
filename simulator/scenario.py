@@ -44,6 +44,8 @@ class Scenario:
     static_obstacles: list[tuple[float, int]] = field(default_factory=list)
     # (metres ahead of the lead vehicle's start, y, vx, vy) at the moment the lead would arrive at START_SPEED
     animals: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # (metres ahead of the lead vehicle's start, lane, cruising speed) of vehicles that repeatedly stop and go
+    stop_and_go: list[tuple[float, int, float]] = field(default_factory=list)
     # the episode ends once every agent is this far past the lead vehicle's start
     goal_distance: float = 300.0
     max_timesteps: int = 60  # timesteps before the episode is abandoned
@@ -138,6 +140,7 @@ def load_scenarios(path: str) -> list[Scenario]:
             # JSON stores tuples as lists
             s["static_obstacles"] = [tuple(o) for o in s["static_obstacles"]]
             s["animals"] = [tuple(a) for a in s["animals"]]
+            s["stop_and_go"] = [tuple(v) for v in s.get("stop_and_go", [])]
             s.pop("num_lanes", None)  # now set by the road
             if "obstacle_spawn_distance" in s:
                 s["obstacle_spawn_distance"] = tuple(s["obstacle_spawn_distance"])
