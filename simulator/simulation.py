@@ -614,7 +614,7 @@ def run_simulation(
             own = speeds[: metrics[i].timesteps_driving + 1, i]
             accel = np.diff(own) / dt
             jerk = np.diff(accel) / dt
-            metrics[i].speed_var = float(np.var(own))
+            metrics[i].speed_var = float(np.var(own[5:])) if own.size > 5 else 0.0
             metrics[i].accel_var = float(np.var(accel)) if accel.size else 0.0
             metrics[i].jerk_var = float(np.var(jerk)) if jerk.size else 0.0
 
