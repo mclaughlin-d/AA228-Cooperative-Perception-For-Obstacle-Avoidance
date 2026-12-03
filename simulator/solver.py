@@ -12,9 +12,8 @@ from common import (
     LANE_WIDTH,
     TARGET_SPEEDS,
     Action,
-    RewardFn,
-    fleet_ahead,
 )
+from fleet import RewardFn, fleet_ahead
 from motion import ConstantVelocityMotion
 from roads import num_lanes
 

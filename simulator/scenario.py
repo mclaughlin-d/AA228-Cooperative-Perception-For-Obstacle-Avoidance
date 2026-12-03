@@ -15,12 +15,12 @@ import math
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
-from common import (
+from common import TARGET_SPEEDS
+from fleet import (
     FORMATION_WEIGHT,
     LANE_WIDTH,
     PASS_PENALTY,
     REJOIN_REWARD,
-    TARGET_SPEEDS,
     Fleet,
 )
 from roads import ROADS
