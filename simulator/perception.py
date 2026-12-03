@@ -19,7 +19,10 @@ ACCELERATION_NOISE = 2.0  # TODO: tune this value?
 MIN_SIGMA = np.array([0.1, 0.1, 0.5, 0.5])
 # std dev of an agent's estimate of its own [x, y, vx, vy] (GPS/odometry). Must be > 0:
 # share() fuses self-reports by inverse variance
-SELF_STATE_STDDEV = np.array([0.05, 0.05, 0.01, 0.01])
+# Taken from RT3000 v2 specifications: https://support.oxts.com/hc/en-us/articles/115001155865-RT3000-v2-Online-Manual (Table 7)
+# Position error: 0.01 m
+# Total velocity stddev is 0.05 km/s RMS L1/L2 = = 0.0139
+SELF_STATE_STDDEV = np.array([0.01, 0.01, 0.0139, 0.0139])
 
 _next_body_id = itertools.count()
 
