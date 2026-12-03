@@ -14,7 +14,7 @@ class AnimalObstacle(Vehicle):
 
     LENGTH = 1.5  # length in meters
     WIDTH = 1.5  # width in meters
-    REACTION_DISTANCE = 3  # distance at which animal reacts to vehicle
+    REACTION_DISTANCE = 6  # distance at which animal reacts to vehicle
     SPEED_CHANGE_FACTOR = 2  # factor by which speed increases (or decreases)
     BEHAVIOR_CHANGE_TIMESTEPS = 5
 
