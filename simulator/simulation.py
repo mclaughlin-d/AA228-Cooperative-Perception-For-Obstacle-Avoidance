@@ -27,6 +27,7 @@ from highway_env.vehicle.kinematics import Vehicle
 from highway_env.vehicle.objects import Obstacle
 from motion import ConstantVelocityMotion
 from obstacle import AnimalObstacle, StopAndGoObstacle
+from perception import GaussianObservation, body_id, sense, share, true_state
 from roads import (
     ROADS,
     RouteFrame,
@@ -36,9 +37,8 @@ from roads import (
     speed_limit,
     to_road_frame,
 )
-from perception import GaussianObservation, body_id, sense, share, true_state
 from rule_policy import RuleBasedPolicy
-from scenario import START_SPEED, Scenario, blockage_scenario, highway_scenario
+from scenario import Scenario, blockage_scenario, highway_scenario
 from solver import POMCP, Action, idle_biased_policy
 
 logger = logging.getLogger(__name__)
@@ -526,7 +526,12 @@ def run_simulation(
         ):
             add_obstacles(base_env, scenario, rng)
 
-        detections = sense(base_env, sensor, sensor_rng, timestep)
+        # the beliefs and planner work along the route: [s, d, vs, vd]. Converted before
+        # sharing, so delayed reports are aged along the road and fused on its axes
+        detections = [
+            detection_to_road_frame(frame, d)
+            for d in sense(base_env, sensor, sensor_rng, timestep)
+        ]
         if share_information:
             enqueue_observations(detections, timestep, delay_type, agents, comms_rng)
             # share() fuses a view for every agent; receiver j keeps entry j
@@ -540,12 +545,10 @@ def run_simulation(
                 for j in range(len(agents))
             ]
         road = cast(Road, base_env.road)
-        # the beliefs and planner work along the route: [s, d, vs, vd]
         truth = {
             body_id(b): to_road_frame(frame, true_state(b))
             for b in road.vehicles + road.objects
         }
-        detections = [detection_to_road_frame(frame, d) for d in detections]
         for i, (belief, d) in enumerate(zip(beliefs, detections)):
             belief.update(d, planner.dt)
             belief.log_state(f"t={timestep} car{i}", truth, d)

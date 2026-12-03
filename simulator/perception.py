@@ -13,7 +13,13 @@ SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
-ACCELERATION_NOISE = 2.0  # TODO: tune this value?
+# Ageing delayed reports in share(): random (white-noise) acceleration with this power
+# spectral density, in m^2/s^3, along the road (s) and across it (d). Fitted from the
+# growth of self-report velocity errors under random delays. Lane changes are sudden
+# steps that no value here covers, so aged lateral positions stay somewhat overconfident.
+ACCELERATION_NOISE_ALONG_ROAD = 1.2
+ACCELERATION_NOISE_ACROSS_ROAD = 0.3
+ACCELERATION_NOISE = np.array([ACCELERATION_NOISE_ALONG_ROAD, ACCELERATION_NOISE_ACROSS_ROAD])
 # belief setting, not sensor: floor on the std dev of [x, y, vx, vy] the belief scores
 # detections with
 MIN_SIGMA = np.array([0.1, 0.1, 0.5, 0.5])
@@ -189,10 +195,13 @@ def share(
     """
     Every agent receives the platoon's pooled detections. Delayed reports are first
     propagated to the current timestep with a constant-velocity model, then an object seen
-    by multiple agents is fused, and each agent reports its own state exactly.
+    by multiple agents is fused. Each agent's own state arrives as its self-report (see
+    sense()), with SELF_STATE_STDDEV noise.
 
-    Fusion is sensor.fuse(): inverse-variance weighting per element of [x, y, vx, vy],
-    so more precise (and fresher) reports are trusted more.
+    Detections are in the road frame [s, d, vs, vd] (roads.detection_to_road_frame), so
+    reports are aged along the road and fused on its axes. Fusion is sensor.fuse():
+    inverse-variance weighting per element, so more precise (and fresher) reports are
+    trusted more.
 
     all_detections: one Detection per agent, ordered by vehicle_id (see dequeue_observations)
     Returns one Detection per agent, ordered by vehicle_id, all stamped with `timestep`.
@@ -222,17 +231,19 @@ def share(
         # update belief of state proportional to time, using believed velocity
         states[:, 0:2] = states[:, 0:2] + states[:, 2:4] * observation_age
 
-        # update position uncertainty quadratically with respect to time and velocity
-        sigmas[:, 0:2] = (
+        # Uncertainty grows as for a constant-velocity model driven by white-noise
+        # acceleration (per axis, PSD q): position variance gains the velocity error carried
+        # forward plus q*age^3/3, velocity variance gains q*age. Columns are [s, d] and
+        # [vs, vd], so ACCELERATION_NOISE's along/across entries line up with them.
+        # Computed before sigmas changes: the position term needs the reported velocity σ
+        pos_var = (
             sigmas[:, 0:2] ** 2
             + sigmas[:, 2:4] ** 2 * observation_age**2
             + ACCELERATION_NOISE * observation_age**3 / 3
-        ) ** (1 / 2)
-
-        # update velocity variance linearly with time
-        sigmas[:, 2:4] = (
-            sigmas[:, 2:4] ** 2 + ACCELERATION_NOISE * observation_age
-        ) ** (1 / 2)
+        )
+        vel_var = sigmas[:, 2:4] ** 2 + ACCELERATION_NOISE * observation_age
+        sigmas[:, 0:2] = np.sqrt(pos_var)
+        sigmas[:, 2:4] = np.sqrt(vel_var)
 
         fused[obj_id] = sensor.fuse(list(zip(states, sigmas)))
 

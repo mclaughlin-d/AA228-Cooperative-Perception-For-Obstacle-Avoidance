@@ -363,10 +363,39 @@ def to_road_frame(frame: RouteFrame, state: np.ndarray) -> np.ndarray:
     return np.array([s, d, *frame.velocity_to_road(s, state[2:4])])
 
 
+def stddevs_to_road_frame(heading: float, sigma: np.ndarray) -> np.ndarray:
+    """
+    World-frame std devs [x, y, vx, vy] rotated onto the road's axes at this heading:
+    [s, d, vs, vd]. A detection stores one std dev per element, so only the diagonal of
+    the rotated covariance is kept:
+        sigma_s^2 = cos^2(h) sigma_x^2 + sin^2(h) sigma_y^2
+        sigma_d^2 = sin^2(h) sigma_x^2 + cos^2(h) sigma_y^2
+    and the same for the velocities. Equal x and y std devs come out unchanged.
+    """
+    c2, s2 = np.cos(heading) ** 2, np.sin(heading) ** 2
+    var = sigma**2
+    return np.sqrt(
+        [
+            c2 * var[0] + s2 * var[1],
+            s2 * var[0] + c2 * var[1],
+            c2 * var[2] + s2 * var[3],
+            s2 * var[2] + c2 * var[3],
+        ]
+    )
+
+
 def detection_to_road_frame(frame: RouteFrame, detection: Detection) -> Detection:
     """
-    The detection with every state converted to [s, d, vs, vd]. The x/y and vx/vy noise is the
-    same in every direction, so the stddevs don't change
+    The detection with every state converted to [s, d, vs, vd], and every std dev rotated
+    onto the road's axes at that state's position
     """
     states = [to_road_frame(frame, state) for state in detection.obs_states]
-    return replace(detection, obs_states=np.array(states).reshape(-1, 4))
+    sigmas = [
+        stddevs_to_road_frame(frame.heading_at(state[0]), sigma)
+        for state, sigma in zip(states, detection.obs_stddevs)
+    ]
+    return replace(
+        detection,
+        obs_states=np.array(states).reshape(-1, 4),
+        obs_stddevs=np.array(sigmas).reshape(-1, 4),
+    )
