@@ -3,11 +3,18 @@ Adapted from https://github.com/eleurent/rl-agents/blob/master/rl_agents/agents/
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 from belief import FactoredBelief, MotionModel
-from common import ACTION_EFFECTS, LANE_WIDTH, TARGET_SPEEDS, Action
+from common import (
+    ACTION_EFFECTS,
+    LANE_WIDTH,
+    TARGET_SPEEDS,
+    Action,
+    RewardFn,
+    fleet_ahead,
+)
 from motion import ConstantVelocityMotion
 from roads import num_lanes
 
@@ -19,10 +26,6 @@ SUBSTEPS = 5
 CRASH_DX = 5.0
 CRASH_DY = 2.0
 LOOKAHEAD_X = 30.0
-
-FORMATION_WEIGHT = 0.5  # up to -0.5 per step for being far off the formation gap
-PASS_PENALTY = 2.0  # per teammate overtaken in one step
-REJOIN_REWARD = 0.3  # per lane moved towards the leader's lane (the same is lost per lane away)
 
 
 def uniform_policy(state, observation):
@@ -46,7 +49,7 @@ class POMCP:
         env,
         rollout_policy,
         seed,
-        reward: Callable[[np.ndarray, int, bool], float],
+        reward: RewardFn,
         config=None,
         max_speed=TARGET_SPEEDS[-1],
         motion: MotionModel | None = None,
@@ -58,8 +61,8 @@ class POMCP:
 
         :param config: the mcts configuration. Use default if None.
         :param rollout_policy: the rollout policy used to estimate the value of a leaf node
-        :param reward: reward(ego after the step, lane before the step, crashed) of one
-            imagined step; the scenario's reward
+        :param reward: the reward of one imagined step, normally Scenario.reward; see
+            RewardFn for its arguments
         :param motion: how other objects move during planning. Default: the beliefs'
             constant-velocity model without noise, so rollouts stay deterministic
         """
@@ -152,7 +155,8 @@ class POMCP:
                 logger.debug("{} / {}".format(i + 1, self.config["episodes"]))
             # Each episode starts from one draw of the world (history MCTS: s ~ b)
             others, ids = belief.sample(ego, with_ids=True)
-            self.run((ego.copy(), others, np.isin(ids, self.teammates)), None)
+            teammates = np.flatnonzero(np.isin(ids, self.teammates))
+            self.run((ego.copy(), others, teammates), None)
         return self.root.selection_rule()
 
     def step(self, state, action: Action):
@@ -161,11 +165,12 @@ class POMCP:
 
         ego = [x, y, vx, vy]
         objects = N x [x, y, vx, vy]
-        is_teammate = N flags, True for the other controlled vehicles
+        teammates = indices into objects of the other controlled vehicles
         """
-        ego, objects, is_teammate = state
-        teammates_ahead = int(np.sum(objects[is_teammate, 0] > ego[0]))
-        lanes_to_leader = self.lanes_to_leader(ego, objects, is_teammate)
+        ego, objects, teammates = state
+        # formation terms only when this particle holds a teammate: with none, they are all 0
+        formation = self.spacing is not None and teammates.size > 0
+        fleet_before = fleet_ahead(ego, objects, teammates) if formation else None
 
         d_speed_idx, d_lane = ACTION_EFFECTS[Action(action)]
 
@@ -200,11 +205,10 @@ class POMCP:
         ego[1] = np.clip(round(ego[1] / LANE_WIDTH) * LANE_WIDTH, 0.0, max_y)
         ego[3] = 0.0
 
-        reward = self.reward(ego, lane, crashed)
-        if self.spacing is not None and not crashed:
-            reward += self.formation_reward(
-                ego, objects, is_teammate, teammates_ahead, lanes_to_leader
-            )
+        fleet_after = (
+            fleet_ahead(ego, objects, teammates) if formation and not crashed else None
+        )
+        reward = self.reward(ego, lane, crashed, fleet_before, fleet_after)
 
         # observation bucket: is each lane blocked within LOOKAHEAD_X ahead?
         dx = objects[:, 0] - ego[0]
@@ -216,39 +220,6 @@ class POMCP:
 
         # From gym env.step() -> observation, reward, terminal, truncated, _
         return obs_bucket, reward, crashed, False, {}
-
-    def lanes_to_leader(self, ego, objects, is_teammate):
-        """Lanes between ego and the frontmost teammate ahead; None if no teammate is ahead"""
-        teammates = objects[is_teammate]
-        dx = teammates[:, 0] - ego[0]
-        if not np.any(dx > 0):
-            return None
-        leader = teammates[np.argmax(dx)]
-        return abs(int(np.rint(leader[1] / LANE_WIDTH)) - round(ego[1] / LANE_WIDTH))
-
-    def formation_reward(self, ego, objects, is_teammate, teammates_ahead, lanes_before):
-        """
-        Fleet terms of one imagined step: a penalty per teammate passed, a reward per lane
-        moved towards the leader's lane (and the same penalty per lane away from it), and a
-        penalty for being off the formation gap behind the nearest teammate ahead, in any lane.
-        The leader has no teammate ahead, so only passing applies.
-
-        teammates_ahead: teammates ahead of ego before the step
-        lanes_before: lanes between ego and the leader before the step
-        """
-        teammates = objects[is_teammate]
-        dx = teammates[:, 0] - ego[0]
-        reward = -PASS_PENALTY * max(teammates_ahead - int(np.sum(dx > 0)), 0)
-        lanes_after = self.lanes_to_leader(ego, objects, is_teammate)
-        if lanes_before is not None and lanes_after is not None:
-            reward += REJOIN_REWARD * (lanes_before - lanes_after)
-        # nearest teammate ahead in any lane, so changing lanes can't escape the gap penalty
-        ahead = dx[dx > 0]
-        if ahead.size:
-            reward -= FORMATION_WEIGHT * min(
-                abs(ahead.min() - self.spacing) / self.spacing, 1.0
-            )
-        return reward
 
 
 class Node:
