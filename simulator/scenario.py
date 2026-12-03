@@ -15,8 +15,14 @@ import math
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
-
-from common import LANE_WIDTH, TARGET_SPEEDS
+from common import TARGET_SPEEDS
+from fleet import (
+    FORMATION_WEIGHT,
+    LANE_WIDTH,
+    PASS_PENALTY,
+    REJOIN_REWARD,
+    Fleet,
+)
 from roads import ROADS
 
 # m/s; the platoon cruises at top speed, otherwise followers break formation to overtake the lead
@@ -56,13 +62,39 @@ class Scenario:
             "controlled_vehicles": self.num_agents,
         }
 
-    def reward(self, ego: np.ndarray, prev_lane: int, crashed: bool) -> float:
+    def formation_reward(self, before: Fleet, after: Fleet) -> float:
+        """
+        Fleet terms of one imagined step: a penalty per teammate passed, a reward per lane
+        moved towards the leader's lane (and the same penalty per lane away from it), and a
+        penalty for being off the formation gap behind the nearest teammate ahead, in any lane.
+        The leader has no teammate ahead, so only passing applies.
+
+        before, after: ego's teammates ahead before and after the step
+        """
+        reward = -PASS_PENALTY * max(before.ahead - after.ahead, 0)
+        if before.lanes_to_leader is not None and after.lanes_to_leader is not None:
+            reward += REJOIN_REWARD * (before.lanes_to_leader - after.lanes_to_leader)
+        # nearest teammate ahead in any lane, so changing lanes can't escape the gap penalty
+        if after.gap is not None:
+            reward -= FORMATION_WEIGHT * min(abs(after.gap - self.spacing) / self.spacing, 1.0)
+        return reward
+
+    def reward(
+        self,
+        ego: np.ndarray,
+        prev_lane: int,
+        crashed: bool,
+        fleet_before: Fleet | None = None,
+        fleet_after: Fleet | None = None,
+    ) -> float:
         """
         The planner's reward for one imagined step.
 
         ego: this vehicle's [x, y, vx, vy] after the step
         prev_lane: its lane before the step
         crashed: whether the step crashed
+        fleet_before, fleet_after: its teammates ahead before and after the step;
+            given only when the formation terms apply
         """
         if crashed:
             return -20.0
@@ -70,7 +102,11 @@ class Scenario:
         slow_penalty = -0.5 if ego[2] < 10 else 0.0
         speed_reward = ego[2] / TARGET_SPEEDS[-1]
         lane_change_reward = -0.1 * abs(lane - prev_lane)
-        return float(slow_penalty + speed_reward + lane_change_reward)
+        reward = float(slow_penalty + speed_reward + lane_change_reward)
+
+        if fleet_before is not None and fleet_after is not None:
+            reward += self.formation_reward(fleet_before, fleet_after)
+        return reward
 
 
 def blockage_scenario(distance: float = 150.0) -> Scenario:

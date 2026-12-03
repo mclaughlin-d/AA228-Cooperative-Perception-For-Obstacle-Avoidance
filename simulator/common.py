@@ -61,6 +61,9 @@ class AgentMetrics:
     num_idle: int = 0
     num_faster: int = 0
     num_slower: int = 0
+    speed_var: float = 0.0  # (m/s)^2
+    accel_var: float = 0.0  # (m/s^2)^2
+    jerk_var: float = 0.0  # (m/s^3)^2
 
 
 def add_action_to_metric(metric: AgentMetrics, action: Action):
@@ -95,6 +98,11 @@ def print_metric(metric: AgentMetrics, idx: int):
     print(f"\tidle: {metric.num_idle}")
     print(f"\tfaster: {metric.num_faster}")
     print(f"\tslower: {metric.num_slower}")
+
+    print("Comfort metrics:")
+    print(f"\tspeed variance: {metric.speed_var:.2f} (m/s)^2")
+    print(f"\tacceleration variance: {metric.accel_var:.2f} (m/s^2)^2")
+    print(f"\tjerk variance: {metric.jerk_var:.2f} (m/s^3)^2")
 
 
 def convert_to_delaytype(delay_type_str: str) -> DelayType:

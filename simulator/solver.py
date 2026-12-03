@@ -3,11 +3,17 @@ Adapted from https://github.com/eleurent/rl-agents/blob/master/rl_agents/agents/
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 from belief import FactoredBelief, MotionModel
-from common import ACTION_EFFECTS, LANE_WIDTH, TARGET_SPEEDS, Action
+from common import (
+    ACTION_EFFECTS,
+    LANE_WIDTH,
+    TARGET_SPEEDS,
+    Action,
+)
+from fleet import RewardFn, fleet_ahead
 from motion import ConstantVelocityMotion
 from roads import num_lanes
 
@@ -42,18 +48,20 @@ class POMCP:
         env,
         rollout_policy,
         seed,
-        reward: Callable[[np.ndarray, int, bool], float],
+        reward: RewardFn,
         config=None,
         max_speed=TARGET_SPEEDS[-1],
         motion: MotionModel | None = None,
+        teammates=frozenset(),
+        spacing: float | None = None,
     ):
         """
             New POMCP instance.
 
         :param config: the mcts configuration. Use default if None.
         :param rollout_policy: the rollout policy used to estimate the value of a leaf node
-        :param reward: reward(ego after the step, lane before the step, crashed) of one
-            imagined step; the scenario's reward
+        :param reward: the reward of one imagined step, normally Scenario.reward; see
+            RewardFn for its arguments
         :param motion: how other objects move during planning. Default: the beliefs'
             constant-velocity model without noise, so rollouts stay deterministic
         """
@@ -68,6 +76,8 @@ class POMCP:
         self.np_random = np.random.default_rng(seed)
         self.rollout_policy = rollout_policy
         self.reward = reward
+        self.teammates = list(teammates)  # body_ids of every controlled vehicle
+        self.spacing = spacing  # formation gap between teammates; None: no formation terms
         self.lanes = num_lanes(env.unwrapped)
         self.motion = (
             motion if motion is not None else ConstantVelocityMotion(np.zeros(4))
@@ -143,8 +153,9 @@ class POMCP:
             if (i + 1) % 10 == 0:
                 logger.debug("{} / {}".format(i + 1, self.config["episodes"]))
             # Each episode starts from one draw of the world (history MCTS: s ~ b)
-            others = belief.sample(ego)
-            self.run((ego.copy(), others), None)
+            others, ids = belief.sample(ego, with_ids=True)
+            teammates = np.flatnonzero(np.isin(ids, self.teammates))
+            self.run((ego.copy(), others, teammates), None)
         return self.root.selection_rule()
 
     def step(self, state, action: Action):
@@ -153,8 +164,12 @@ class POMCP:
 
         ego = [x, y, vx, vy]
         objects = N x [x, y, vx, vy]
+        teammates = indices into objects of the other controlled vehicles
         """
-        ego, objects = state
+        ego, objects, teammates = state
+        # formation terms only when this particle holds a teammate: with none, they are all 0
+        formation = self.spacing is not None and teammates.size > 0
+        fleet_before = fleet_ahead(ego, objects, teammates) if formation else None
 
         d_speed_idx, d_lane = ACTION_EFFECTS[Action(action)]
 
@@ -189,7 +204,10 @@ class POMCP:
         ego[1] = np.clip(round(ego[1] / LANE_WIDTH) * LANE_WIDTH, 0.0, max_y)
         ego[3] = 0.0
 
-        reward = self.reward(ego, lane, crashed)
+        fleet_after = (
+            fleet_ahead(ego, objects, teammates) if formation and not crashed else None
+        )
+        reward = self.reward(ego, lane, crashed, fleet_before, fleet_after)
 
         # observation bucket: is each lane blocked within LOOKAHEAD_X ahead?
         dx = objects[:, 0] - ego[0]
