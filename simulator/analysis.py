@@ -7,8 +7,11 @@ writes to <results>/analysis/:
     summary.csv   success, crash and timeout rates, and comfort (speed, acceleration and jerk variance)
     paired.csv    change in each rate from no sharing on the same worlds (scenario, seed, fleet size, policy)
     roles.csv     lead vs. follower crash rate
+    roles_paired.csv   change in lead and follower crash rate from no sharing
     episodes.csv, agents.csv   flat raw data
-    <figure>_outcomes, <figure>_crashed_agents_by_role    figures, png and pdf, labelled as in the report
+    <figure>_outcomes, <figure>_crashed_agents_by_role                 rates per condition
+    <figure>_outcome_change, <figure>_crashed_agents_change            change with information sharing on
+    (figures as png and pdf, labelled as in the report)
 
 Tables are split by scenario file, plus "all" pooling every file.
 """
@@ -135,6 +138,24 @@ def paired_comparison(episodes: pd.DataFrame) -> pd.DataFrame:
     return in_order(pd.DataFrame(rows))
 
 
+def role_comparison(agents: pd.DataFrame) -> pd.DataFrame:
+    """Change in each role's crash rate from no sharing, on the same worlds and agents"""
+    base = agents[~agents["share_information"]]
+    merged = agents[agents["share_information"]].merge(base, on=[*PAIR_KEYS, "agent"], suffixes=("", "_base"))
+    rows = []
+    for (scenario_set, condition, role), g in with_all(merged).groupby(["scenario_set", "condition", "role"]):
+        rows.append(
+            {
+                "scenario_set": scenario_set,
+                "condition": condition,
+                "role": role,
+                "agents": len(g),
+                "crashed_diff": g["crashed"].mean() - g["crashed_base"].mean(),
+            }
+        )
+    return in_order(pd.DataFrame(rows))
+
+
 def role_summary(agents: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for (scenario_set, condition, role), g in with_all(agents).groupby(["scenario_set", "condition", "role"]):
@@ -191,6 +212,26 @@ def condition_label(condition: str) -> str:
     return f"{agents}, {CONDITION_NAMES.get(sharing, sharing).lower()}"
 
 
+def change_label(condition: str) -> str:
+    """Row label in change figures, where every row is already "information sharing on" """
+    if condition == "sharing":
+        return "No delay"
+    if condition.endswith(", sharing"):
+        return condition.removesuffix(", sharing")
+    return condition_label(condition)
+
+
+def change_panels(table: pd.DataFrame) -> list[tuple[str, pd.DataFrame, list[str]]]:
+    """One panel with a row per road or obstacle class when each has a single condition, else a panel each"""
+    if table.groupby("scenario_set")["condition"].nunique().max() == 1:
+        return [("", table, [set_label(s) for s in table["scenario_set"]])]
+    return [
+        (set_label(s), table[table["scenario_set"] == s],
+         [change_label(c) for c in table.loc[table["scenario_set"] == s, "condition"]])
+        for s in dict.fromkeys(table["scenario_set"])
+    ]
+
+
 def panels(table: pd.DataFrame) -> list[tuple[str, pd.DataFrame, list[str]]]:
     return [
         (set_label(s), table[table["scenario_set"] == s],
@@ -217,9 +258,9 @@ def save(fig: plt.Figure, out: str, name: str) -> None:
     plt.close(fig)
 
 
-def figure(table: pd.DataFrame, width: float, title: str) -> tuple[plt.Figure, np.ndarray, list]:
-    groups = panels(table)
-    panel_height = 0.3 * max(len(rows) for _, rows, _ in groups) + 0.15
+def figure(table: pd.DataFrame, width: float, title: str, grouping=panels, row_height: float = 0.3) -> tuple[plt.Figure, np.ndarray, list]:
+    groups = grouping(table)
+    panel_height = row_height * max(len(rows) for _, rows, _ in groups) + 0.15
     height = len(groups) * panel_height + (len(groups) - 1) * PANEL_GAP + TOP_MARGIN + BOTTOM_MARGIN
     fig, axes = plt.subplots(len(groups), 1, figsize=(width, height), squeeze=False, sharex="col")
     fig.subplots_adjust(top=1 - TOP_MARGIN / height, bottom=BOTTOM_MARGIN / height, hspace=PANEL_GAP / panel_height)
@@ -270,6 +311,44 @@ def plot_roles(roles: pd.DataFrame, out: str, name: str, title: str) -> None:
     save(fig, out, f"{name}_crashed_agents_by_role")
 
 
+def grouped_change_bars(ax: plt.Axes, panel: pd.DataFrame, series: list[tuple[str, str, str]]) -> None:
+    """One bar per series and row, labelled with its change in percentage points"""
+    y = np.arange(len(panel))
+    height = 0.8 / len(series)
+    for j, (column, label, color) in enumerate(series):
+        values = panel[column].to_numpy() * 100
+        bars = ax.barh(y + (j - (len(series) - 1) / 2) * height, values, height=height * 0.9, color=color, label=label)
+        ax.bar_label(bars, labels=[f"{v:+.0f} pp" for v in values], padding=2, fontsize=7, color=TEXT)
+    ax.axvline(0, color=TEXT_SECONDARY, linewidth=1)
+    ax.margins(x=0.15)
+
+
+def plot_outcome_change(paired: pd.DataFrame, out: str, name: str, title: str) -> None:
+    fig, axes, groups = figure(paired, 6.5, f"{title}: Change with information sharing on", change_panels, 0.6)
+    series = [("success_diff", "Success", STATUS["success"]), ("crashed_diff", "Crashed", STATUS["crashed"]),
+              ("timeout_diff", "Timeout", STATUS["timeout"])]
+    for ax, (panel_title, panel, labels) in zip(axes, groups):
+        grouped_change_bars(ax, panel, series)
+        style(ax, panel_title, labels)
+    axes[-1].set_xlabel("Change in share of simulations (percentage points)")
+    axes[0].legend(ncol=3, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
+    save(fig, out, f"{name}_outcome_change")
+
+
+def plot_role_change(role_paired: pd.DataFrame, out: str, name: str, title: str) -> None:
+    wide = role_paired.pivot_table(index=["scenario_set", "condition"], columns="role", values="crashed_diff", sort=False)
+    wide = in_order(wide.reset_index())
+    fig, axes, groups = figure(wide, 6.5, f"{title}: Change in crashed agents with information sharing on",
+                               change_panels, 0.45)
+    series = [("lead", "Lead vehicle", SERIES[0]), ("follower", "Follower vehicles", SERIES[1])]
+    for ax, (panel_title, panel, labels) in zip(axes, groups):
+        grouped_change_bars(ax, panel, [s for s in series if s[0] in panel])
+        style(ax, panel_title, labels)
+    axes[-1].set_xlabel("Change in agents that crashed (percentage points)")
+    axes[0].legend(ncol=2, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
+    save(fig, out, f"{name}_crashed_agents_change")
+
+
 def report_rows(table: pd.DataFrame, conditions: list[str] | None) -> pd.DataFrame:
     """Rows the report defines: named roads and obstacle classes, no pooled rows, the figure's conditions"""
     keep = table["scenario_set"].map(set_label).notna()
@@ -283,12 +362,16 @@ def analyse(results_dir: str) -> None:
     os.makedirs(out, exist_ok=True)
     episodes, agents = load(results_dir)
     summary, paired, roles = outcome_summary(episodes), paired_comparison(episodes), role_summary(agents)
-    for name, table in [("episodes", episodes), ("agents", agents), ("summary", summary), ("paired", paired), ("roles", roles)]:
+    role_paired = role_comparison(agents)
+    for name, table in [("episodes", episodes), ("agents", agents), ("summary", summary), ("paired", paired),
+                        ("roles", roles), ("roles_paired", role_paired)]:
         table.to_csv(os.path.join(out, f"{name}.csv"), index=False)
     sweep = os.path.basename(os.path.normpath(results_dir))
     for name, title, conditions in FIGURES.get(sweep, [(sweep, sweep, None)]):
         plot_outcomes(report_rows(summary, conditions), out, name, title)
         plot_roles(report_rows(roles, conditions), out, name, title)
+        plot_outcome_change(report_rows(paired, conditions), out, name, title)
+        plot_role_change(report_rows(role_paired, conditions), out, name, title)
     print(f"{results_dir}: {len(episodes)} episodes -> {out}")
 
 
