@@ -143,10 +143,10 @@ def role_summary(agents: pd.DataFrame) -> pd.DataFrame:
 
 
 EXPERIMENT_TITLES = {
-    "main": "Experiment 0: Road geometry and delay type",
-    "fleet_size": "Experiment 1: Fleet size",
-    "delay_magnitude": "Experiment 2: Broadcast delay magnitude",
-    "obstacles": "Experiment 3: Obstacle class",
+    "main": "Road geometry and delay type",
+    "fleet_size": "Fleet size",
+    "delay_magnitude": "Broadcast delay magnitude",
+    "obstacles": "Obstacle class",
 }
 ROAD_NAMES = {"straight": "Straight road", "curved": "Curved road", "two-way": "Two-way road"}
 
