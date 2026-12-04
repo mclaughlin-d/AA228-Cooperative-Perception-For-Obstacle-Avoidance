@@ -268,7 +268,7 @@ def figure(table: pd.DataFrame, width: float, title: str, grouping=panels, row_h
     return fig, axes[:, 0], groups
 
 
-def plot_outcomes(summary: pd.DataFrame, out: str, name: str, title: str) -> None:
+def plot_outcomes(summary: pd.DataFrame, out: str, name: str, title: str, basis: str) -> None:
     """100% bar per condition: success, timeout, crashed"""
     fig, axes, groups = figure(summary, 6.5, f"{title}: Simulation outcomes")
     for ax, (panel_title, panel, labels) in zip(axes, groups):
@@ -287,12 +287,12 @@ def plot_outcomes(summary: pd.DataFrame, out: str, name: str, title: str) -> Non
         ax.grid(False)
     axes[-1].set_xlim(0, 1)
     axes[-1].xaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
-    axes[-1].set_xlabel("Simulations (%)")
+    axes[-1].set_xlabel(f"% of simulations ({basis})")
     axes[0].legend(ncol=3, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
     save(fig, out, f"{name}_outcomes")
 
 
-def plot_roles(roles: pd.DataFrame, out: str, name: str, title: str) -> None:
+def plot_roles(roles: pd.DataFrame, out: str, name: str, title: str, basis: str) -> None:
     """Share of crashed agents among lead vehicles and among follower vehicles"""
     wide = roles.pivot_table(index=["scenario_set", "condition"], columns="role", values="crashed", sort=False)
     wide = in_order(wide.reset_index())
@@ -305,7 +305,7 @@ def plot_roles(roles: pd.DataFrame, out: str, name: str, title: str) -> None:
             ax.bar_label(bars, labels=["" if np.isnan(v) else f"{v:.0f}%" for v in values], padding=2, fontsize=7,
                          color=TEXT)
         style(ax, panel_title, labels)
-    axes[-1].set_xlabel("Agents that crashed (%)")
+    axes[-1].set_xlabel(f"% of agents that crashed ({basis})")
     axes[-1].margins(x=0.08)
     axes[0].legend(ncol=2, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
     save(fig, out, f"{name}_crashed_agents_by_role")
@@ -323,19 +323,19 @@ def grouped_change_bars(ax: plt.Axes, panel: pd.DataFrame, series: list[tuple[st
     ax.margins(x=0.15)
 
 
-def plot_outcome_change(paired: pd.DataFrame, out: str, name: str, title: str) -> None:
+def plot_outcome_change(paired: pd.DataFrame, out: str, name: str, title: str, basis: str) -> None:
     fig, axes, groups = figure(paired, 6.5, f"{title}: Change with information sharing on", change_panels, 0.6)
     series = [("success_diff", "Success", STATUS["success"]), ("crashed_diff", "Crashed", STATUS["crashed"]),
               ("timeout_diff", "Timeout", STATUS["timeout"])]
     for ax, (panel_title, panel, labels) in zip(axes, groups):
         grouped_change_bars(ax, panel, series)
         style(ax, panel_title, labels)
-    axes[-1].set_xlabel("Change in share of simulations (percentage points)")
+    axes[-1].set_xlabel(f"% of simulations with sharing on minus % with sharing off ({basis})")
     axes[0].legend(ncol=3, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
     save(fig, out, f"{name}_outcome_change")
 
 
-def plot_role_change(role_paired: pd.DataFrame, out: str, name: str, title: str) -> None:
+def plot_role_change(role_paired: pd.DataFrame, out: str, name: str, title: str, basis: str) -> None:
     wide = role_paired.pivot_table(index=["scenario_set", "condition"], columns="role", values="crashed_diff", sort=False)
     wide = in_order(wide.reset_index())
     fig, axes, groups = figure(wide, 6.5, f"{title}: Change in crashed agents with information sharing on",
@@ -344,7 +344,7 @@ def plot_role_change(role_paired: pd.DataFrame, out: str, name: str, title: str)
     for ax, (panel_title, panel, labels) in zip(axes, groups):
         grouped_change_bars(ax, panel, [s for s in series if s[0] in panel])
         style(ax, panel_title, labels)
-    axes[-1].set_xlabel("Change in agents that crashed (percentage points)")
+    axes[-1].set_xlabel(f"% of agents that crashed with sharing on minus with sharing off ({basis})")
     axes[0].legend(ncol=2, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
     save(fig, out, f"{name}_crashed_agents_change")
 
@@ -367,11 +367,13 @@ def analyse(results_dir: str) -> None:
                         ("roles", roles), ("roles_paired", role_paired)]:
         table.to_csv(os.path.join(out, f"{name}.csv"), index=False)
     sweep = os.path.basename(os.path.normpath(results_dir))
+    scenarios = episodes.groupby("scenario_set")["scenario"].nunique().max()
+    basis = f"{scenarios} scenarios \u00d7 {episodes['seed'].nunique()} seeds per bar"
     for name, title, conditions in FIGURES.get(sweep, [(sweep, sweep, None)]):
-        plot_outcomes(report_rows(summary, conditions), out, name, title)
-        plot_roles(report_rows(roles, conditions), out, name, title)
-        plot_outcome_change(report_rows(paired, conditions), out, name, title)
-        plot_role_change(report_rows(role_paired, conditions), out, name, title)
+        plot_outcomes(report_rows(summary, conditions), out, name, title, basis)
+        plot_roles(report_rows(roles, conditions), out, name, title, basis)
+        plot_outcome_change(report_rows(paired, conditions), out, name, title, basis)
+        plot_role_change(report_rows(role_paired, conditions), out, name, title, basis)
     print(f"{results_dir}: {len(episodes)} episodes -> {out}")
 
 
