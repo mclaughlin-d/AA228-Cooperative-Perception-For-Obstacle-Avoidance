@@ -7,6 +7,9 @@ import numpy as np
 from enum import Enum
 
 
+TIME_EPSILON = 1e-9  # timers sum float frame lengths
+
+
 class AnimalObstacle(Vehicle):
     """
     An obstacle which is meant to behave like an Animal on the road.
@@ -16,7 +19,7 @@ class AnimalObstacle(Vehicle):
     WIDTH = 1.5  # width in meters
     REACTION_DISTANCE = 6  # distance at which animal reacts to vehicle
     SPEED_CHANGE_FACTOR = 2  # factor by which speed increases (or decreases)
-    BEHAVIOR_CHANGE_TIMESTEPS = 5
+    BEHAVIOR_CHANGE_TIME = 1 / 3  # seconds an animal keeps its reaction
 
     def __init__(
         self,
@@ -64,14 +67,15 @@ class AnimalObstacle(Vehicle):
         self.reacting = True
 
     def step(self, dt: float) -> None:
-        self.total_time += 1
+        self.total_time += dt  # seconds
         if not self.reacting:
             self._modify_behavior_if_close()
         else:
             if (
                 self.last_time_reacted is not None
                 and self.total_time - self.last_time_reacted
-            ) % self.BEHAVIOR_CHANGE_TIMESTEPS == 0:
+                >= self.BEHAVIOR_CHANGE_TIME - TIME_EPSILON
+            ):
                 self.speed = self.default_speed
                 self.heading = self.default_heading
                 self.last_time_reacted = None
@@ -98,8 +102,8 @@ class StopAndGoObstacle(Vehicle):
         road: Road,
         position: Sequence[float],
         x_velocity: float,
-        stop_interval: int,
-        stop_time: int,
+        stop_interval: float,
+        stop_time: float,
         x_acceleration: float,
     ) -> None:
         heading = math.atan2(0, x_velocity)
@@ -110,14 +114,14 @@ class StopAndGoObstacle(Vehicle):
         self.x_vel_limit = x_velocity
         # how fast/slow the vehicle accelerates
         self.x_acceleration = x_acceleration
-        # number of timesteps between stops
-        self.stop_interval: int = stop_interval
+        # seconds of driving between stops
+        self.stop_interval = stop_interval
         # last time this vehicle stopped
-        self.last_stop_start_timestep: int = 0  # started decelerating
-        self.last_stop_end_timestep: int = 0  # ended decelerating (full stop)
-        # total timesteps the vehicle has been running for
-        self.total_time: int = 0
-        # number of timesteps to stop for
+        self.last_stop_start_timestep = 0.0  # started decelerating
+        self.last_stop_end_timestep = 0.0  # ended decelerating (full stop)
+        # seconds the vehicle has been running for
+        self.total_time = 0.0
+        # seconds to stop for
         self.stop_time = stop_time
         # state of the vehicle
         self.state: StopAndGoState = StopAndGoState.DRIVING
@@ -126,7 +130,7 @@ class StopAndGoObstacle(Vehicle):
         pass
 
     def step(self, dt: float) -> None:
-        self.total_time += 1
+        self.total_time += dt
 
         if self.state == StopAndGoState.ACCELERATING:
             x_vel = min(self.x_vel_limit, self.speed + self.x_acceleration * dt)
@@ -147,12 +151,16 @@ class StopAndGoObstacle(Vehicle):
         elif self.state == StopAndGoState.DRIVING:
             if (
                 self.total_time - self.last_stop_end_timestep
-            ) % self.stop_interval == 0:
+                >= self.stop_interval - TIME_EPSILON
+            ):
                 self.state = StopAndGoState.DECELERATING
                 self.last_stop_start_timestep = self.total_time
 
         elif self.state == StopAndGoState.STOPPED:
-            if (self.total_time - self.last_stop_start_timestep) >= self.stop_time:
+            if (
+                self.total_time - self.last_stop_start_timestep
+                >= self.stop_time - TIME_EPSILON
+            ):
                 self.state = StopAndGoState.ACCELERATING
 
         # follow the lane's heading, so the vehicle stays in its lane on curved roads

@@ -12,7 +12,10 @@ import numpy as np
 from belief import FactoredBelief
 from belief_overlay import BeliefOverlay, attach, detach
 from common import (
+    DECISION_PERIOD,
     LANE_WIDTH,
+    SENSOR_FREQUENCY,
+    SIMULATION_FREQUENCY,
     STOP_AND_GO_ACCEL_FACTOR,
     TARGET_SPEEDS,
     AgentMetrics,
@@ -51,6 +54,9 @@ OFF_SCREEN_X_DISTANCE: int = 50
 OFF_SCREEN_Y_DISTANCE: int = 10
 
 MAX_TIMESTEPS_STUCK = 20
+
+TICKS_PER_DECISION = round(SENSOR_FREQUENCY * DECISION_PERIOD)  # sensor ticks per decision
+assert SIMULATION_FREQUENCY % SENSOR_FREQUENCY == 0, "sensor ticks must land on physics frames"
 
 UNIFORM_DELAY_TICKS = 1  # UNIFORM: delay by this many ticks TODO make command-line arg
 MAX_RANDOM_DELAY_TICKS = 3  # RANDOM: delay is drawn from {0, ..., this}
@@ -112,6 +118,9 @@ def make_env(scenario: Scenario, render_mode: str | None = "human") -> gym.Env:
             "scaling": 5,
             "centering_position": list(ROADS[road].centering_position),
             **scenario.env_config(),
+            # one env step per sensor reading; the planner decides every DECISION_PERIOD
+            "simulation_frequency": SIMULATION_FREQUENCY,
+            "policy_frequency": SENSOR_FREQUENCY,
             "offscreen_rendering": render_mode != "human",
             "observation": {
                 "type": "MultiAgentObservation",
@@ -237,8 +246,8 @@ def add_obstacles(
                             (lanes - 1) * LANE_WIDTH,  # must be in rightmost lane
                         ),
                         float(x_velocity),
-                        10,  # stop interval (timesteps between stops)
-                        20,  # stop time (timesteps vehicle stops for)
+                        2 / 3,  # stop interval (seconds between stops)
+                        4 / 3,  # stop time (seconds vehicle stops for)
                         float(x_velocity) * STOP_AND_GO_ACCEL_FACTOR,
                     )
                 )
@@ -350,16 +359,17 @@ def sample_delay(
     receiver: Vehicle,
     rng: np.random.Generator,
 ) -> int:
-    """Delay, in timesteps, of one packet from sender to receiver"""
+    """Delay, in sensor ticks, of one packet from sender to receiver"""
+    # the delay constants are in decision steps; packets are sent every sensor tick
     if delay_type == DelayType.NONE:
         return 0
     if delay_type == DelayType.UNIFORM:
-        return UNIFORM_DELAY_TICKS
+        return UNIFORM_DELAY_TICKS * TICKS_PER_DECISION
     if delay_type == DelayType.RANDOM:
-        return int(rng.integers(0, MAX_RANDOM_DELAY_TICKS + 1))
+        return int(rng.integers(0, MAX_RANDOM_DELAY_TICKS + 1)) * TICKS_PER_DECISION
     if delay_type == DelayType.DISTANCE:
         distance = float(np.linalg.norm(sender.position - receiver.position))
-        return math.ceil(distance / METERS_PER_DELAY_TICK)
+        return math.ceil(distance / METERS_PER_DELAY_TICK) * TICKS_PER_DECISION
     raise ValueError(f"Unknown delay type {delay_type}")
 
 
@@ -490,7 +500,7 @@ def run_simulation(
     )
     if policy == "rule":
         planner = RuleBasedPolicy(
-            dt=1.0 / env.unwrapped.config["policy_frequency"],
+            dt=DECISION_PERIOD,
             lanes=num_lanes(base_env),
             max_speed=speed,
             teammates=teammates,
@@ -533,6 +543,40 @@ def run_simulation(
         overlay = BeliefOverlay(base_env, playback_speed)
         attach(overlay)
 
+    tick = 0  # sensor ticks; comms timestamps and delays count these
+    idle = (Action.IDLE,) * len(agents)
+
+    def observe(tick: int) -> None:
+        """Sense, share and update every belief for one sensor tick"""
+        # the beliefs and planner work along the route: [s, d, vs, vd]. Converted before
+        # sharing, so delayed reports are aged along the road and fused on its axes
+        detections = [
+            detection_to_road_frame(frame, d)
+            for d in sense(base_env, sensor, sensor_rng, tick)
+        ]
+        if share_information:
+            enqueue_observations(detections, tick, delay_type, agents, comms_rng)
+            # share() fuses a view for every agent; receiver j keeps entry j
+            detections = [
+                share(
+                    base_env,
+                    sensor,
+                    dequeue_observations(j, tick, detections[j]),
+                    tick,
+                )[j]
+                for j in range(len(agents))
+            ]
+        road = cast(Road, base_env.road)
+        truth = {
+            body_id(b): to_road_frame(frame, true_state(b))
+            for b in road.vehicles + road.objects
+        }
+        for i, (belief, d) in enumerate(zip(beliefs, detections)):
+            belief.update(d, 1.0 / SENSOR_FREQUENCY)
+            belief.log_state(f"t={timestep} tick={tick} car{i}", truth, d)
+        if overlay is not None:
+            overlay.update(beliefs, frame)
+
     while not simulation_terminated:
         if scenario.spawn_random_obstacles:
             cleanup_obstacles(base_env)
@@ -543,34 +587,7 @@ def run_simulation(
         ):
             add_obstacles(base_env, scenario, rng)
 
-        # the beliefs and planner work along the route: [s, d, vs, vd]. Converted before
-        # sharing, so delayed reports are aged along the road and fused on its axes
-        detections = [
-            detection_to_road_frame(frame, d)
-            for d in sense(base_env, sensor, sensor_rng, timestep)
-        ]
-        if share_information:
-            enqueue_observations(detections, timestep, delay_type, agents, comms_rng)
-            # share() fuses a view for every agent; receiver j keeps entry j
-            detections = [
-                share(
-                    base_env,
-                    sensor,
-                    dequeue_observations(j, timestep, detections[j]),
-                    timestep,
-                )[j]
-                for j in range(len(agents))
-            ]
-        road = cast(Road, base_env.road)
-        truth = {
-            body_id(b): to_road_frame(frame, true_state(b))
-            for b in road.vehicles + road.objects
-        }
-        for i, (belief, d) in enumerate(zip(beliefs, detections)):
-            belief.update(d, planner.dt)
-            belief.log_state(f"t={timestep} car{i}", truth, d)
-        if overlay is not None:
-            overlay.update(beliefs, frame)
+        observe(tick)
         actions = tuple(
             planner.plan(to_road_frame(frame, true_state(v)), belief)
             for v, belief in zip(agents, beliefs)
@@ -594,7 +611,13 @@ def run_simulation(
                 print("SIMULATION TERMINATED (vehicle stuck)")
                 simulation_terminated = True
 
-        observations, reward, terminated, truncated, info = env.step(actions)
+        # the action is sent once; IDLE keeps the lane or speed change it started going
+        for k in range(TICKS_PER_DECISION):
+            env.step(actions if k == 0 else idle)
+            tick += 1
+            # the last tick is observed at the top of the next decision
+            if k < TICKS_PER_DECISION - 1:
+                observe(tick)
 
         result.actions.append(actions)
         record_state(env, result)
@@ -628,7 +651,7 @@ def run_simulation(
 
     if calculate_metrics:
         speeds = np.array(result.speeds)  # (timesteps + 1, agents)
-        dt = 1.0 / base_env.config["policy_frequency"]
+        dt = DECISION_PERIOD
         for i, v in enumerate(base_env.controlled_vehicles):
             metrics[i].max_speed = max_speeds[i]
             metrics[i].mean_speed = speed_sums[i] / metrics[i].timesteps_driving

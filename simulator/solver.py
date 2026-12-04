@@ -9,6 +9,7 @@ import numpy as np
 from belief import FactoredBelief, MotionModel
 from common import (
     ACTION_EFFECTS,
+    DECISION_PERIOD,
     LANE_WIDTH,
     TARGET_SPEEDS,
     Action,
@@ -87,9 +88,7 @@ class POMCP:
             list(Action) if self.lanes > 1 else [Action.IDLE, Action.FASTER, Action.SLOWER]
         ) # with a single lane, the planner only chooses speeds
 
-        self.dt = (
-            1.0 / env.unwrapped.config["policy_frequency"]
-        )  # how many seconds each step covers
+        self.dt = DECISION_PERIOD  # how many seconds each step covers
 
     def reset(self):
         self.root = MCTSNode(parent=None, planner=self)
