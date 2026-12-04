@@ -142,17 +142,76 @@ def role_summary(agents: pd.DataFrame) -> pd.DataFrame:
     return in_order(pd.DataFrame(rows))
 
 
-def panels(table: pd.DataFrame) -> list[tuple[str, pd.DataFrame]]:
-    return [(s, table[table["scenario_set"] == s]) for s in dict.fromkeys(table["scenario_set"])]
+EXPERIMENT_TITLES = {
+    "main": "Experiment 0: Road geometry and delay type",
+    "fleet_size": "Experiment 1: Fleet size",
+    "delay_magnitude": "Experiment 2: Broadcast delay magnitude",
+    "obstacles": "Experiment 3: Obstacle class",
+}
+ROAD_NAMES = {"straight": "Straight road", "curved": "Curved road", "two-way": "Two-way road"}
+
+
+def set_label(scenario_set: str) -> str:
+    """Readable panel title, e.g. animals_two-way -> Animals, two-way road"""
+    if scenario_set == "all":
+        return "All (pooled)"
+    if scenario_set in ROAD_NAMES:
+        return ROAD_NAMES[scenario_set]
+    obstacle, road = scenario_set.rsplit("_", 1)
+    road_name = ROAD_NAMES.get(road, road).lower()
+    return f"{obstacle.replace('stop_and_go', 'stop-and-go').capitalize()}, {road_name}"
+
+
+def condition_label(condition: str) -> str:
+    return condition[:1].upper() + condition[1:]
+
+
+def describe(episodes: pd.DataFrame) -> str:
+    """Where every bar's numbers come from"""
+    scenarios = episodes.groupby("scenario_set")["scenario"].nunique().max()
+    seeds = episodes["seed"].nunique()
+    sets = episodes["scenario_set"].unique()
+    unit = ("road", "roads") if set(sets) <= set(ROAD_NAMES) else ("obstacle class and road", "combinations")
+    text = (f"Every condition runs on the same {scenarios} random scenarios \u00d7 {seeds} seeds = "
+            f"{scenarios * seeds} episodes per {unit[0]}.")
+    if len(sets) > 1:
+        text += (f" All (pooled) combines the {len(sets)} {unit[1]}: "
+                 f"{len(sets) * scenarios * seeds} episodes per condition.")
+    return text
+
+
+def panels(table: pd.DataFrame) -> list[tuple[str, pd.DataFrame, list[str]]]:
+    """(title, rows, row labels) per panel; one panel with a row per set when each set has a single condition"""
+    if table.groupby("scenario_set")["condition"].nunique().max() == 1:
+        return [(condition_label(table["condition"].iloc[0]), table, [set_label(s) for s in table["scenario_set"]])]
+    return [
+        (set_label(s), table[table["scenario_set"] == s],
+         [condition_label(c) for c in table.loc[table["scenario_set"] == s, "condition"]])
+        for s in dict.fromkeys(table["scenario_set"])
+    ]
 
 
 def style(ax: plt.Axes, title: str, labels: list[str]) -> None:
     ax.set_yticks(np.arange(len(labels)), labels)
     ax.invert_yaxis()
-    ax.set_title(title, loc="left", fontsize=9)
+    ax.set_title(title, loc="left", fontsize=9, fontweight="bold")
     ax.tick_params(length=0)
     ax.grid(axis="x", color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
+
+
+TOP_MARGIN, BOTTOM_MARGIN, PANEL_GAP = 1.0, 1.2, 0.55  # inches
+
+
+def layout(fig: plt.Figure, panel_height: float, top: float = TOP_MARGIN) -> None:
+    height = fig.get_figheight()
+    fig.subplots_adjust(top=1 - top / height, bottom=BOTTOM_MARGIN / height, hspace=PANEL_GAP / panel_height)
+
+
+def annotate(fig: plt.Figure, title: str, note: str) -> None:
+    height = fig.get_figheight()
+    fig.text(0.0, 1 - 0.1 / height, title, ha="left", va="top", fontsize=11, fontweight="bold")
+    fig.text(0.0, 0.6 / height, note, ha="left", va="top", fontsize=7.5, color=TEXT_SECONDARY, wrap=True)
 
 
 def save(fig: plt.Figure, out: str, name: str) -> None:
@@ -161,65 +220,82 @@ def save(fig: plt.Figure, out: str, name: str) -> None:
     plt.close(fig)
 
 
-def figure(table: pd.DataFrame, columns: int, width: float) -> tuple[plt.Figure, np.ndarray, list]:
+def figure(table: pd.DataFrame, columns: int, width: float, top: float = TOP_MARGIN) -> tuple[plt.Figure, np.ndarray, list]:
     groups = panels(table)
-    rows = max(len(p) for _, p in groups)
-    fig, axes = plt.subplots(
-        len(groups), columns, figsize=(width, (0.3 * rows + 0.5) * len(groups) + 0.4), squeeze=False, sharex="col"
-    )
+    panel_height = 0.3 * max(len(rows) for _, rows, _ in groups) + 0.15
+    height = len(groups) * panel_height + (len(groups) - 1) * PANEL_GAP + top + BOTTOM_MARGIN
+    fig, axes = plt.subplots(len(groups), columns, figsize=(width, height), squeeze=False, sharex="col")
+    layout(fig, panel_height, top)
     return fig, axes, groups
 
 
-def plot_outcomes(summary: pd.DataFrame, out: str) -> None:
+def plot_outcomes(summary: pd.DataFrame, out: str, title: str, source: str) -> None:
     """100% bar per condition: success, timeout, crash"""
-    fig, axes, groups = figure(summary, 1, 6)
-    for ax, (title, panel) in zip(axes[:, 0], groups):
+    fig, axes, groups = figure(summary, 1, 6.5)
+    for ax, (panel_title, panel, labels) in zip(axes[:, 0], groups):
         y = np.arange(len(panel))
         left = np.zeros(len(panel))
-        for outcome in ("success", "timeout", "crashed"):
+        for outcome, label in (("success", "Success"), ("timeout", "Timeout"), ("crashed", "Crash")):
             widths = panel[outcome].to_numpy()
             ax.barh(y, widths, left=left, height=0.6, color=STATUS[outcome], edgecolor=BACKGROUND, linewidth=2,
-                    label=outcome)
+                    label=label)
             for yi, l, w in zip(y, left, widths):
                 if w >= 0.08:
                     ax.text(l + w / 2, yi, f"{w:.0%}", ha="center", va="center", fontsize=7,
                             color=TEXT if outcome == "timeout" else BACKGROUND)
             left += widths
-        style(ax, title, list(panel["condition"]))
+        style(ax, panel_title, labels)
         ax.grid(False)
     axes[-1, 0].set_xlim(0, 1)
     axes[-1, 0].xaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
-    axes[-1, 0].set_xlabel("Share of episodes")
-    axes[0, 0].legend(ncol=3, loc="lower left", bbox_to_anchor=(0, 1.1), labelcolor=TEXT)
+    axes[-1, 0].set_xlabel("Episodes (%)")
+    axes[0, 0].legend(ncol=3, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
+    annotate(fig, f"{title}: Episode outcomes",
+             f"Share of episodes ending in success (every agent reached the goal), timeout (no crash, but not "
+             f"every agent reached the goal) or crash (any collision). {source}")
     save(fig, out, "outcomes")
 
 
-def plot_paired(paired: pd.DataFrame, out: str) -> None:
+def plot_paired(paired: pd.DataFrame, out: str, title: str, source: str) -> None:
     """Change in success and crash rate from no sharing on the same worlds"""
-    fig, axes, groups = figure(paired, 2, 8)
-    for row, (title, panel) in zip(axes, groups):
+    fig, axes, groups = figure(paired, 2, 8, top=0.75)
+    for row, (panel_title, panel, labels) in zip(axes, groups):
         for ax, outcome in zip(row, ("success", "crashed")):
             diff = panel[f"{outcome}_diff"].to_numpy() * 100
             ax.axvline(0, color=TEXT_SECONDARY, linewidth=1)
-            ax.barh(np.arange(len(panel)), diff, height=0.6, color=SERIES[0])
-            style(ax, title, list(panel["condition"]) if ax is row[0] else [""] * len(panel))
-    axes[-1, 0].set_xlabel("Success rate minus no sharing (percentage points)")
-    axes[-1, 1].set_xlabel("Crash rate minus no sharing (percentage points)")
+            bars = ax.barh(np.arange(len(panel)), diff, height=0.6, color=SERIES[0])
+            ax.bar_label(bars, labels=[f"{d:+.0f} pp" for d in diff], padding=3, fontsize=7, color=TEXT)
+            ax.margins(x=0.15)
+            style(ax, panel_title if ax is row[0] else "", labels if ax is row[0] else [""] * len(panel))
+    axes[-1, 0].set_xlabel("Change in success rate (percentage points)")
+    axes[-1, 1].set_xlabel("Change in crash rate (percentage points)")
+    annotate(fig, f"{title}: Change from no sharing",
+             f"Each bar: the condition's rate minus the no-sharing rate on the same episodes. "
+             f"Right of zero means higher than without sharing. {source}")
     save(fig, out, "paired")
 
 
-def plot_roles(roles: pd.DataFrame, out: str) -> None:
-    """Crash rate of the lead and of followers, pooled over scenario files"""
+def plot_roles(roles: pd.DataFrame, out: str, title: str) -> None:
+    """Crash rate of the lead and of followers, pooled over scenario sets"""
     pooled = roles[roles["scenario_set"] == roles["scenario_set"].iloc[-1]]
     conditions = list(dict.fromkeys(pooled["condition"]))
-    fig, ax = plt.subplots(figsize=(5, 0.35 * len(conditions) + 0.9))
+    panel_height = 0.4 * len(conditions)
+    fig, ax = plt.subplots(figsize=(6.5, panel_height + TOP_MARGIN + BOTTOM_MARGIN))
+    layout(fig, panel_height)
     for j, role in enumerate(["lead", "follower"]):
         r = pooled[pooled["role"] == role].set_index("condition").reindex(conditions)
-        ax.barh(np.arange(len(conditions)) + (j - 0.5) * 0.36, r["crashed"] * 100, height=0.34, color=SERIES[j],
-                label="followers" if role == "follower" else role)
-    style(ax, pooled["scenario_set"].iloc[0], conditions)
+        bars = ax.barh(np.arange(len(conditions)) + (j - 0.5) * 0.36, r["crashed"] * 100, height=0.34,
+                       color=SERIES[j], label="Followers" if role == "follower" else "Lead")
+        ax.bar_label(bars, fmt="%.0f%%", padding=2, fontsize=7, color=TEXT)
+    style(ax, set_label(pooled["scenario_set"].iloc[0]), [condition_label(c) for c in conditions])
     ax.set_xlabel("Agents that crashed (%)")
-    ax.legend(ncol=2, loc="lower left", bbox_to_anchor=(0, 1.08), labelcolor=TEXT)
+    ax.legend(ncol=2, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
+    lead = int(pooled.loc[pooled["role"] == "lead", "agents"].iloc[0])
+    followers = int(pooled.loc[pooled["role"] == "follower", "agents"].iloc[0])
+    annotate(fig, f"{title}: Crashes by role",
+             f"Share of agents that crashed, for the lead vehicle and for the followers behind it, pooled over every "
+             f"scenario, seed and road or set. Per condition: {lead} lead agents (one per episode) and {followers} "
+             f"followers.")
     save(fig, out, "roles")
 
 
@@ -230,9 +306,12 @@ def analyse(results_dir: str) -> None:
     summary, paired, roles = outcome_summary(episodes), paired_comparison(episodes), role_summary(agents)
     for name, table in [("episodes", episodes), ("agents", agents), ("summary", summary), ("paired", paired), ("roles", roles)]:
         table.to_csv(os.path.join(out, f"{name}.csv"), index=False)
-    plot_outcomes(summary, out)
-    plot_paired(paired, out)
-    plot_roles(roles, out)
+    name = os.path.basename(os.path.normpath(results_dir))
+    title = EXPERIMENT_TITLES.get(name, name)
+    source = describe(episodes)
+    plot_outcomes(summary, out, title, source)
+    plot_paired(paired, out, title, source)
+    plot_roles(roles, out, title)
     print(f"{results_dir}: {len(episodes)} episodes -> {out}")
 
 
