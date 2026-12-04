@@ -181,19 +181,22 @@ class FactoredBelief:
             i: t for i, t in self.tracks.items() if t.misses <= self.max_misses
         }
 
-    def sample(self, ego: np.ndarray | None = None) -> np.ndarray:
+    def sample(
+        self, ego: np.ndarray | None = None, with_ids: bool = False
+    ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
         """
         One draw of every tracked object: (n, 4) rows of [x, y, vx, vy].
 
         ego: the planning vehicle's [x, y, vx, vy]. If given, objects drawn further than
             REAR_CUTOFF behind it are left out, since the planner ignores them.
+        with_ids: also return the body_id of every row
         """
-        if not self.tracks:
-            return np.empty((0, 4))
-        others = np.array([t.filter.sample() for t in self.tracks.values()])
+        ids = np.array(list(self.tracks), dtype=int)
+        others = np.array([t.filter.sample() for t in self.tracks.values()]).reshape(-1, 4)
         if ego is not None:
-            others = others[others[:, 0] > ego[0] - REAR_CUTOFF]
-        return others
+            keep = others[:, 0] > ego[0] - REAR_CUTOFF
+            others, ids = others[keep], ids[keep]
+        return (others, ids) if with_ids else others
 
     def log_state(
         self,
