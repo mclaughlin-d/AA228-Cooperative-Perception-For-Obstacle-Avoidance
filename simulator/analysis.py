@@ -5,21 +5,18 @@ Tables and figures for sweeps run by sweep.py
 
 writes to <results>/analysis/:
     summary.csv   success, crash and timeout rates, and comfort (speed, acceleration and jerk variance)
-    paired.csv    change from no sharing on the same worlds (scenario, seed, fleet size, policy),
-                  with success flips and an exact McNemar p-value
+    paired.csv    change in each rate from no sharing on the same worlds (scenario, seed, fleet size, policy)
     roles.csv     lead vs. follower crash rate
     episodes.csv, agents.csv   flat raw data
     outcomes, paired, roles    figures, png and pdf
 
 Tables are split by scenario file, plus "all" pooling every file.
-Intervals are 95%: Wilson for rates, bootstrap for paired differences.
 """
 # NOTE: I generated this code with Claude
 # It is purely non-behavioral, used for the purposes of interpreting the results.
 
 import argparse
 import json
-import math
 import os
 
 import numpy as np
@@ -33,17 +30,17 @@ OUTCOMES = ["success", "crashed", "timeout"]
 COMFORT = ["speed_var", "accel_var", "jerk_var"]
 ORDER = list(dict.fromkeys(c.name for conditions in EXPERIMENTS.values() for c in conditions))
 
-SURFACE = "#ffffff"
-TEXT = "#191919"
-TEXT_SECONDARY = "#666666"
-GRID = "#e6e6e6"
-SERIES = ["#257de0", "#f47230", "#00b894"]
-STATUS = {"success": "#0aac23", "timeout": "#fbb315", "crashed": "#dc3c3d"}
+BACKGROUND = "white"
+TEXT = "black"
+TEXT_SECONDARY = "dimgray"
+GRID = "gainsboro"
+SERIES = ["royalblue", "darkorange", "seagreen"]
+STATUS = {"success": "forestgreen", "timeout": "gold", "crashed": "firebrick"}
 
 plt.rcParams.update(
     {
-        "figure.facecolor": SURFACE,
-        "axes.facecolor": SURFACE,
+        "figure.facecolor": BACKGROUND,
+        "axes.facecolor": BACKGROUND,
         "axes.edgecolor": GRID,
         "axes.labelcolor": TEXT,
         "axes.titlecolor": TEXT,
@@ -92,42 +89,16 @@ def in_order(table: pd.DataFrame) -> pd.DataFrame:
     return table.assign(_rank=rank).sort_values("_rank", kind="stable").drop(columns="_rank").reset_index(drop=True)
 
 
-def wilson(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
-    p = successes / n
-    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return (centre - half, centre + half)
-
-
-def bootstrap_mean(values: np.ndarray, rng: np.random.Generator, n_boot: int = 5000) -> tuple[float, float, float]:
-    means = rng.choice(values, size=(n_boot, len(values))).mean(axis=1)
-    return (float(values.mean()), *np.percentile(means, [2.5, 97.5]))
-
-
-def mcnemar_p(only_baseline: int, only_condition: int) -> float:
-    """Exact two-sided McNemar test on the episodes whose success differs"""
-    n = only_baseline + only_condition
-    if n == 0:
-        return 1.0
-    tail = sum(math.comb(n, i) for i in range(min(only_baseline, only_condition) + 1)) / 2**n
-    return min(1.0, 2 * tail)
-
-
 def outcome_summary(episodes: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for (scenario_set, condition), g in with_all(episodes).groupby(["scenario_set", "condition"]):
-        low, high = wilson(int(g["success"].sum()), len(g))
         crashes = g.loc[g["crashed"], "crashed_agents"].astype(str).str.split().str.len()
         rows.append(
             {
                 "scenario_set": scenario_set,
                 "condition": condition,
                 "episodes": len(g),
-                "success": g["success"].mean(),
-                "success_low": low,
-                "success_high": high,
-                "crashed": g["crashed"].mean(),
-                "timeout": g["timeout"].mean(),
+                **{outcome: g[outcome].mean() for outcome in OUTCOMES},
                 "multi_agent_crash_share": (crashes > 1).mean() if len(crashes) else np.nan,
                 "lane_changes_per_agent": g["lane_changes_per_agent"].mean(),
                 "slower_actions_per_agent": g["slower_actions_per_agent"].mean(),
@@ -137,27 +108,20 @@ def outcome_summary(episodes: pd.DataFrame) -> pd.DataFrame:
     return in_order(pd.DataFrame(rows))
 
 
-def paired_comparison(episodes: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
-    """Each sharing condition against no sharing on the same worlds"""
+def paired_comparison(episodes: pd.DataFrame) -> pd.DataFrame:
+    """Each sharing condition minus no sharing, on the same worlds"""
     base = episodes[~episodes["share_information"]]
     merged = episodes[episodes["share_information"]].merge(base, on=PAIR_KEYS, suffixes=("", "_base"))
     rows = []
     for (scenario_set, condition), g in with_all(merged).groupby(["scenario_set", "condition"]):
-        only_base = int((g["success_base"] & ~g["success"]).sum())
-        only_condition = int((~g["success_base"] & g["success"]).sum())
         row = {
             "scenario_set": scenario_set,
             "condition": condition,
             "baseline": g["condition_base"].iloc[0],
             "pairs": len(g),
-            "success_only_baseline": only_base,
-            "success_only_condition": only_condition,
-            "success_mcnemar_p": mcnemar_p(only_base, only_condition),
         }
         for outcome in OUTCOMES:
-            diff = g[outcome].to_numpy(dtype=float) - g[f"{outcome}_base"].to_numpy(dtype=float)
-            mean, low, high = bootstrap_mean(diff, rng)
-            row.update({f"{outcome}_diff": mean, f"{outcome}_low": low, f"{outcome}_high": high})
+            row[f"{outcome}_diff"] = g[outcome].mean() - g[f"{outcome}_base"].mean()
         rows.append(row)
     return in_order(pd.DataFrame(rows))
 
@@ -165,7 +129,6 @@ def paired_comparison(episodes: pd.DataFrame, rng: np.random.Generator) -> pd.Da
 def role_summary(agents: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for (scenario_set, condition, role), g in with_all(agents).groupby(["scenario_set", "condition", "role"]):
-        low, high = wilson(int(g["crashed"].sum()), len(g))
         rows.append(
             {
                 "scenario_set": scenario_set,
@@ -173,8 +136,6 @@ def role_summary(agents: pd.DataFrame) -> pd.DataFrame:
                 "role": role,
                 "agents": len(g),
                 "crashed": g["crashed"].mean(),
-                "crashed_low": low,
-                "crashed_high": high,
                 "reached_goal": g["reached_goal"].mean(),
             }
         )
@@ -217,11 +178,12 @@ def plot_outcomes(summary: pd.DataFrame, out: str) -> None:
         left = np.zeros(len(panel))
         for outcome in ("success", "timeout", "crashed"):
             widths = panel[outcome].to_numpy()
-            ax.barh(y, widths, left=left, height=0.6, color=STATUS[outcome], edgecolor=SURFACE, linewidth=2, label=outcome)
+            ax.barh(y, widths, left=left, height=0.6, color=STATUS[outcome], edgecolor=BACKGROUND, linewidth=2,
+                    label=outcome)
             for yi, l, w in zip(y, left, widths):
                 if w >= 0.08:
                     ax.text(l + w / 2, yi, f"{w:.0%}", ha="center", va="center", fontsize=7,
-                            color="#0b0b0b" if outcome == "timeout" else SURFACE)
+                            color=TEXT if outcome == "timeout" else BACKGROUND)
             left += widths
         style(ax, title, list(panel["condition"]))
         ax.grid(False)
@@ -233,18 +195,16 @@ def plot_outcomes(summary: pd.DataFrame, out: str) -> None:
 
 
 def plot_paired(paired: pd.DataFrame, out: str) -> None:
-    """Change in success and crash rate from no sharing on the same worlds, with 95% intervals"""
+    """Change in success and crash rate from no sharing on the same worlds"""
     fig, axes, groups = figure(paired, 2, 8)
     for row, (title, panel) in zip(axes, groups):
         for ax, outcome in zip(row, ("success", "crashed")):
-            mean = panel[f"{outcome}_diff"].to_numpy() * 100
-            err = np.vstack([mean - panel[f"{outcome}_low"] * 100, panel[f"{outcome}_high"] * 100 - mean])
+            diff = panel[f"{outcome}_diff"].to_numpy() * 100
             ax.axvline(0, color=TEXT_SECONDARY, linewidth=1)
-            ax.errorbar(mean, np.arange(len(panel)), xerr=err, fmt="o", color=SERIES[0], ecolor=SERIES[0],
-                        elinewidth=2, markersize=6, markeredgecolor=SURFACE, markeredgewidth=1.5)
+            ax.barh(np.arange(len(panel)), diff, height=0.6, color=SERIES[0])
             style(ax, title, list(panel["condition"]) if ax is row[0] else [""] * len(panel))
-    axes[-1, 0].set_xlabel("Success rate minus no sharing (pp)")
-    axes[-1, 1].set_xlabel("Crash rate minus no sharing (pp)")
+    axes[-1, 0].set_xlabel("Success rate minus no sharing (percentage points)")
+    axes[-1, 1].set_xlabel("Crash rate minus no sharing (percentage points)")
     save(fig, out, "paired")
 
 
@@ -255,23 +215,19 @@ def plot_roles(roles: pd.DataFrame, out: str) -> None:
     fig, ax = plt.subplots(figsize=(5, 0.35 * len(conditions) + 0.9))
     for j, role in enumerate(["lead", "follower"]):
         r = pooled[pooled["role"] == role].set_index("condition").reindex(conditions)
-        mean = r["crashed"].to_numpy() * 100
-        err = np.vstack([mean - r["crashed_low"] * 100, r["crashed_high"] * 100 - mean])
-        ax.errorbar(mean, np.arange(len(conditions)) + (j - 0.5) * 0.3, xerr=err, fmt="o", color=SERIES[j],
-                    ecolor=SERIES[j], elinewidth=2, markersize=6, markeredgecolor=SURFACE, markeredgewidth=1.5,
-                    label="followers" if role == "follower" else role)
+        ax.barh(np.arange(len(conditions)) + (j - 0.5) * 0.36, r["crashed"] * 100, height=0.34, color=SERIES[j],
+                label="followers" if role == "follower" else role)
     style(ax, pooled["scenario_set"].iloc[0], conditions)
-    ax.set_xlim(left=0)
-    ax.set_xlabel("Agents that crashed (%, 95% CI)")
+    ax.set_xlabel("Agents that crashed (%)")
     ax.legend(ncol=2, loc="lower left", bbox_to_anchor=(0, 1.08), labelcolor=TEXT)
     save(fig, out, "roles")
 
 
-def analyse(results_dir: str, rng: np.random.Generator) -> None:
+def analyse(results_dir: str) -> None:
     out = os.path.join(results_dir, "analysis")
     os.makedirs(out, exist_ok=True)
     episodes, agents = load(results_dir)
-    summary, paired, roles = outcome_summary(episodes), paired_comparison(episodes, rng), role_summary(agents)
+    summary, paired, roles = outcome_summary(episodes), paired_comparison(episodes), role_summary(agents)
     for name, table in [("episodes", episodes), ("agents", agents), ("summary", summary), ("paired", paired), ("roles", roles)]:
         table.to_csv(os.path.join(out, f"{name}.csv"), index=False)
     plot_outcomes(summary, out)
@@ -283,11 +239,8 @@ def analyse(results_dir: str, rng: np.random.Generator) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Tables and figures for sweeps")
     parser.add_argument("results", nargs="+", help="Sweep folders holding results.jsonl")
-    parser.add_argument("--seed", type=int, default=0, help="Bootstrap seed")
-    args = parser.parse_args()
-    rng = np.random.default_rng(args.seed)
-    for results_dir in args.results:
-        analyse(results_dir, rng)
+    for results_dir in parser.parse_args().results:
+        analyse(results_dir)
 
 
 if __name__ == "__main__":
