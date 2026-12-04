@@ -10,6 +10,7 @@ from typing import cast
 import gymnasium as gym
 import numpy as np
 from belief import FactoredBelief
+from belief_overlay import BeliefOverlay, attach, detach
 from common import (
     LANE_WIDTH,
     STOP_AND_GO_ACCEL_FACTOR,
@@ -207,12 +208,14 @@ def add_obstacles(
                         [
                             float(
                                 rng.integers(
-                                    -scenario.max_animal_x_vel, scenario.max_animal_x_vel
+                                    -scenario.max_animal_x_vel,
+                                    scenario.max_animal_x_vel,
                                 )
                             ),
                             float(
                                 rng.integers(
-                                    -scenario.max_animal_y_vel, scenario.max_animal_y_vel
+                                    -scenario.max_animal_y_vel,
+                                    scenario.max_animal_y_vel,
                                 )
                             ),
                         ]
@@ -229,7 +232,8 @@ def add_obstacles(
                     StopAndGoObstacle(
                         road,
                         frame.to_world(
-                            base_vehicle_s + rng.uniform(*scenario.obstacle_spawn_distance),
+                            base_vehicle_s
+                            + rng.uniform(*scenario.obstacle_spawn_distance),
                             (lanes - 1) * LANE_WIDTH,  # must be in rightmost lane
                         ),
                         float(x_velocity),
@@ -251,7 +255,9 @@ def cleanup_obstacles(env: AbstractEnv) -> None:
 
     def offscreen(body) -> bool:
         s, d = frame.to_road(body.position)
-        return s < min_vehicle_s - OFF_SCREEN_X_DISTANCE or abs(d) > OFF_SCREEN_Y_DISTANCE
+        return (
+            s < min_vehicle_s - OFF_SCREEN_X_DISTANCE or abs(d) > OFF_SCREEN_Y_DISTANCE
+        )
 
     for o in list(road.objects):
         if offscreen(o):
@@ -436,6 +442,8 @@ def run_simulation(
     calculate_metrics: bool = False,
     policy: str = "pomcp",
     formation: bool = False,
+    show_beliefs: bool = False,
+    playback_speed: float = 1.0,
 ) -> EpisodeResult:
     observations, info = env.reset(seed=seed)
     base_env = cast(AbstractEnv, env.unwrapped)
@@ -447,7 +455,9 @@ def run_simulation(
     frame = RouteFrame(base_env)
     speed = speed_limit(base_env)
     for v in base_env.controlled_vehicles:
-        v.target_speeds = np.array([s for s in TARGET_SPEEDS if s <= speed], dtype=float)
+        v.target_speeds = np.array(
+            [s for s in TARGET_SPEEDS if s <= speed], dtype=float
+        )
     sensor_rng = np.random.default_rng([seed, RNG_SENSOR])
 
     goal_s = setup_scenario(base_env, scenario, rng, speed)
@@ -516,6 +526,13 @@ def run_simulation(
     )
     record_state(env, result)
 
+    # draws every agent's belief particles on the rendered frames
+    overlay = None
+    if show_beliefs and env.render_mode is not None:
+        env.render()  # makes sure the viewer exists
+        overlay = BeliefOverlay(base_env, playback_speed)
+        attach(overlay)
+
     while not simulation_terminated:
         if scenario.spawn_random_obstacles:
             cleanup_obstacles(base_env)
@@ -552,6 +569,8 @@ def run_simulation(
         for i, (belief, d) in enumerate(zip(beliefs, detections)):
             belief.update(d, planner.dt)
             belief.log_state(f"t={timestep} car{i}", truth, d)
+        if overlay is not None:
+            overlay.update(beliefs, frame)
         actions = tuple(
             planner.plan(to_road_frame(frame, true_state(v)), belief)
             for v, belief in zip(agents, beliefs)
@@ -622,6 +641,8 @@ def run_simulation(
             metrics[i].jerk_var = float(np.var(jerk)) if jerk.size else 0.0
 
         episode_metrics.append(copy.deepcopy(metrics))
+    if overlay is not None:
+        detach(overlay)
     return result
 
 
@@ -688,6 +709,17 @@ def main() -> None:
         action="store_true",
         help="Fleet vehicles keep the scenario's spacing, stay in the leader's lane and avoid passing teammates",
     )
+    parser.add_argument(
+        "--show_beliefs",
+        action="store_true",
+        help="Draw every agent's belief particles, one colour per agent",
+    )
+    parser.add_argument(
+        "--playback_speed",
+        type=float,
+        default=1.0,
+        help="With --show_beliefs: 1.0 plays the window in real time, 0.5 at half speed",
+    )
 
     args = parser.parse_args()
     if args.blockage:
@@ -710,6 +742,8 @@ def main() -> None:
             calculate_metrics=args.print_metrics,
             policy=args.policy,
             formation=args.formation,
+            show_beliefs=args.show_beliefs,
+            playback_speed=args.playback_speed,
         )
 
     if args.print_metrics is True:
