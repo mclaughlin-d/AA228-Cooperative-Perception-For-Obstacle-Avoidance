@@ -37,7 +37,7 @@ LANE_CHANGES = (Action.LANE_LEFT, Action.LANE_RIGHT)
 
 
 def run_blockage(
-    seed: int, policy: str, road: str, formation: bool
+    seed: int, policy: str, road: str, formation: bool, show_beliefs: bool = False
 ) -> dict[bool, EpisodeResult]:
     scenario = replace(blockage_scenario(), road=road)
     env = make_env(scenario, render_mode="rgb_array")
@@ -49,6 +49,7 @@ def run_blockage(
             share_information=sharing,
             policy=policy,
             formation=formation,
+            show_beliefs=show_beliefs,
         )
         for sharing, _ in MODES
     }
@@ -57,14 +58,21 @@ def run_blockage(
 
 
 def save_blockage_visuals(
-    seed: int, out: str, policy: str, road: str, formation: bool
+    seed: int,
+    out: str,
+    policy: str,
+    road: str,
+    formation: bool,
+    show_beliefs: bool = False,
 ) -> None:
     """One image per timestep and one animation for each mode"""
     os.makedirs(out, exist_ok=True)
-    results = run_blockage(seed, policy, road, formation)
+    results = run_blockage(seed, policy, road, formation, show_beliefs)
     for sharing, _ in MODES:
         prefix = "blockage" if road == "straight" else f"blockage_{road}"
-        suffix = "_formation" if formation else ""
+        suffix = ("_formation" if formation else "") + (
+            "_beliefs" if show_beliefs else ""
+        )
         name = f"{prefix}_{policy}{suffix}_{'sharing' if sharing else 'no_sharing'}"
         frames = [Image.fromarray(frame) for frame in results[sharing].frames]
         frames[0].save(
@@ -90,7 +98,9 @@ def summarize(
     """Episode-level outcome; the episode ends at the first crash, so per-agent outcomes after it are unknown"""
     actions = np.array(result.actions)
     delays = [
-        m.timesteps_driving - ideal_timesteps(scenario, i, speed) if m.reached_goal else None
+        m.timesteps_driving - ideal_timesteps(scenario, i, speed)
+        if m.reached_goal
+        else None
         for i, m in enumerate(metrics)
     ]
     arrived = [d for d in delays if d is not None]
@@ -214,11 +224,21 @@ def main() -> None:
         action="store_true",
         help="Fleet vehicles keep the scenario's spacing, stay in the leader's lane and avoid passing teammates",
     )
+    parser.add_argument(
+        "--show_beliefs",
+        action="store_true",
+        help="Draw every agent's belief particles on the saved frames and animations",
+    )
     args = parser.parse_args()
 
     for policy in args.policies:
         save_blockage_visuals(
-            args.seed, args.out, policy, args.road or "straight", args.formation
+            args.seed,
+            args.out,
+            policy,
+            args.road or "straight",
+            args.formation,
+            args.show_beliefs,
         )
 
     if args.scenarios:
