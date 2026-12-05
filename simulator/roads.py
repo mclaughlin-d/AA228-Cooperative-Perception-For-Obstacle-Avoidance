@@ -90,6 +90,9 @@ ROADS = {
     "curved": RoadSpec("curved-highway-v0", [("0", "1")]),
     # 2-lane straight road, one lane per direction, driven by the platoon alone in the a->b direction
     "two-way": RoadSpec("two-way-v0", [("a", "b")], lanes=2, extension=400.0),
+    # The roundabouts and intersections below are not used in the experiments: their routes are
+    # single-lane, so there is no lane to steer around a blockage and scenario.py places no
+    # static obstacles on them. Adding lanes would mean rebuilding highway-env's road networks.
     # single-lane roundabout: enter from the south, take the first exit, leave to the east
     "roundabout-right": RoadSpec(
         "roundabout-v0",
