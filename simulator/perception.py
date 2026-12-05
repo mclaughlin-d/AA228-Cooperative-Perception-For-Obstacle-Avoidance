@@ -6,12 +6,20 @@ import numpy as np
 from common import Detection
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.objects import RoadObject
-from shapely.geometry import LineString, Polygon
+from highway_env.road.road import RoadNetwork
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
+from shapely.prepared import PreparedGeometry, prep
 
 SENSOR_RANGE = 50.0  # each vehicle only detects objects within this distance
 # noise std dev of [x, y, vx, vy] at SENSOR_RANGE; shrinks linearly as the object gets closer
 NOISE_AT_MAX_RANGE = np.array([1.0, 1.0, 0.05, 0.05])
 MIN_NOISE_SCALE = 0.1  # scale noise down as the object gets closer
+# Beyond the edges of the road the view is blocked (trees, buildings, terrain), so on a curve
+# a line of sight that cuts across the inside of the bend is blocked. Metres past the outer
+# lane edges that still count as open
+ROADSIDE_CLEARANCE = 0.0
+ROAD_OUTLINE_SPACING = 5.0  # metres between points sampled along each lane's edges
 REAR_CUTOFF = 10.0  # the planner ignores anything further behind than this
 # Ageing delayed reports in share(): random (white-noise) acceleration with this power
 # spectral density, in m^2/s^3, along the road (s) and across it (d). Fitted from the
@@ -111,16 +119,51 @@ def true_state(body: RoadObject) -> np.ndarray:
     return np.array([*body.position, *body.velocity], dtype=float)
 
 
+def road_surface(network: RoadNetwork) -> tuple[Polygon, PreparedGeometry]:
+    """Area of every lane in the network plus ROADSIDE_CLEARANCE, built once per network"""
+    if not hasattr(network, "_road_surface"):
+        pieces = []
+        for lanes in (lanes for ends in network.graph.values() for lanes in ends.values()):
+            for lane in lanes:
+                s = np.linspace(0.0, lane.length, int(np.ceil(lane.length / ROAD_OUTLINE_SPACING)) + 1)
+                half = [lane.width_at(x) / 2 + ROADSIDE_CLEARANCE for x in s]
+                left = [lane.position(x, -h) for x, h in zip(s, half)]
+                right = [lane.position(x, h) for x, h in zip(s, half)]
+                pieces.append(Polygon(left + right[::-1]).buffer(0))
+        surface = unary_union(pieces)
+        network._road_surface = surface, prep(surface)
+    return network._road_surface
+
+
+def cuts_across_roadside(observer: RoadObject, target: RoadObject) -> bool:
+    """True if the line of sight leaves the road and comes back onto it, as across the inside
+    of a curve. Bodies beside the road, like an animal about to cross, stay in view"""
+    line_of_sight = LineString([observer.position, target.position])
+    surface, prepared = road_surface(observer.road.network)
+    if prepared.covers(line_of_sight):
+        return False
+    off_road = line_of_sight.difference(surface)
+    ends = [Point(observer.position), Point(target.position)]
+    return any(
+        all(piece.distance(end) > 1e-6 for end in ends)
+        for piece in getattr(off_road, "geoms", [off_road])
+    )
+
+
 def is_occluded(
     observer: RoadObject,
     target: RoadObject,
     bodies: list[RoadObject],
     polygons: list[Polygon],
 ) -> bool:
-    """True if another body blocks the line of sight to the target's center"""
+    """True if another body, or the roadside on the inside of a curve, blocks the line of
+    sight to the target's center"""
 
     # Line between the observer and the target
     line_of_sight = LineString([observer.position, target.position])
+
+    if cuts_across_roadside(observer, target):
+        return True
 
     # Check if the line of sight intersects any other body's polygon
     # If yes, the target is occluded
