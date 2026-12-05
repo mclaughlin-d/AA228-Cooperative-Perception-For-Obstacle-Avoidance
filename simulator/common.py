@@ -6,7 +6,7 @@ from enum import IntEnum
 import numpy as np
 
 LANE_WIDTH = 4.0  # meters; highway-env StraightLane.DEFAULT_WIDTH
-TARGET_SPEEDS = [0, 5, 10, 15, 20, 25, 30]  # m/s; DiscreteMetaAction speed levels
+TARGET_SPEEDS = [0, 5, 10, 15, 20]  # m/s; DiscreteMetaAction speed levels
 DECISION_PERIOD = 1.0  # s between planner decisions
 SIMULATION_FREQUENCY = 20  # Hz; physics
 SENSOR_FREQUENCY = 10  # Hz; sensing and belief updates, must divide SIMULATION_FREQUENCY
