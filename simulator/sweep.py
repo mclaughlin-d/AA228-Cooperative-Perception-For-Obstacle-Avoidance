@@ -61,11 +61,8 @@ EXPERIMENTS: dict[str, list[Condition]] = {
         Condition("distance delay", True, "distance"),
     ],
     "obstacles": [NO_SHARING, SHARING],
-    "delay_magnitude": [
-        NO_SHARING,
-        SHARING,
-        *[Condition(f"uniform delay {t} s", True, "uniform", t) for t in (1, 2, 3, 4, 6)],
-    ],
+    # 0 and 1 s come from main; the report pairs these with main's no sharing runs
+    "delay_magnitude": [Condition(f"uniform delay {t} s", True, "uniform", t) for t in (2, 4, 6)],
     "fleet_size": [
         Condition(f"{n} agent{'s' if n > 1 else ''}, {'sharing' if share else 'no sharing'}", share, num_agents=n)
         for n in (1, 3, 5, 10)
