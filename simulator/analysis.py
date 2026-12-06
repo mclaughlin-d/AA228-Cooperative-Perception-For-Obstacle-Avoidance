@@ -45,25 +45,31 @@ CONDITION_NAMES = {
 
 BACKGROUND = "white"
 TEXT = "black"
-TEXT_SECONDARY = "dimgray"
 GRID = "gainsboro"
-SERIES = ["royalblue", "darkorange", "mediumpurple"]
-STATUS = {"success": "forestgreen", "timeout": "gold", "crashed": "firebrick"}
+DRIVING_COLOR = "dimgray"
+STATUS = {"success": "#009E73", "timeout": "#0072B2", "crashed": "#D55E00"}
+Z95 = 1.96
 
 plt.rcParams.update(
     {
         "figure.facecolor": BACKGROUND,
         "axes.facecolor": BACKGROUND,
-        "axes.edgecolor": GRID,
+        "axes.edgecolor": TEXT,
         "axes.labelcolor": TEXT,
-        "axes.titlecolor": TEXT,
         "axes.spines.top": False,
         "axes.spines.right": False,
-        "xtick.color": TEXT_SECONDARY,
-        "ytick.color": TEXT_SECONDARY,
+        "xtick.color": TEXT,
+        "ytick.color": TEXT,
+        "font.family": "serif",
+        "font.serif": ["DejaVu Serif"],
+        "mathtext.fontset": "dejavuserif",
         "font.size": 9,
+        "axes.labelsize": 9,
+        "xtick.labelsize": 8,
+        "ytick.labelsize": 9,
+        "legend.fontsize": 8,
         "legend.frameon": False,
-        "savefig.dpi": 200,
+        "savefig.dpi": 300,
         "savefig.bbox": "tight",
     }
 )
@@ -105,7 +111,8 @@ def summary(episodes: pd.DataFrame, sets: list[str], order: list[str]) -> pd.Dat
 
 
 def paired(episodes: pd.DataFrame, sets: list[str], order: list[str]) -> pd.DataFrame:
-    """Each sharing condition minus no sharing on the same worlds; driving metrics over pairs where both are defined"""
+    """Each sharing condition minus no sharing on the same worlds, with 95% confidence half-widths;
+    driving metrics over pairs where both are defined"""
     base = episodes[~episodes["share_information"]]
     merged = episodes[episodes["share_information"]].merge(base, on=PAIR_KEYS, suffixes=("", "_base"))
     rows = []
@@ -115,11 +122,10 @@ def paired(episodes: pd.DataFrame, sets: list[str], order: list[str]) -> pd.Data
             if not len(g):
                 continue
             row = {"scenario_set": scenario_set, "condition": condition, "pairs": len(g)}
-            for m in OUTCOMES:
-                row[f"{m}_diff"] = g[m].mean() - g[f"{m}_base"].mean()
-            for m, _, _ in DRIVING:
-                both = g[[m, f"{m}_base"]].dropna()
-                row[f"{m}_diff"] = (both[m] - both[f"{m}_base"]).mean()
+            for m in [*OUTCOMES, *(m for m, _, _ in DRIVING)]:
+                d = (g[m].astype(float) - g[f"{m}_base"].astype(float)).dropna()
+                row[f"{m}_diff"] = d.mean()
+                row[f"{m}_ci"] = Z95 * d.std(ddof=1) / np.sqrt(len(d))
             rows.append(row)
     return pd.DataFrame(rows)
 
@@ -153,35 +159,28 @@ def row_labels(table: pd.DataFrame) -> list[str]:
     return [set_label(s) for s in table["scenario_set"]]
 
 
-TOP_MARGIN, BOTTOM_MARGIN = 0.9, 0.6  # inches
-
-
-def figure(rows: int, width: float, title: str, row_height: float, columns: int) -> tuple[plt.Figure, np.ndarray]:
-    height = row_height * rows + 0.15 + TOP_MARGIN + BOTTOM_MARGIN
-    fig, axes = plt.subplots(1, columns, figsize=(width, height), squeeze=False)
-    fig.subplots_adjust(top=1 - TOP_MARGIN / height, bottom=BOTTOM_MARGIN / height, wspace=0.25)
-    fig.text(0.0, 1 - 0.1 / height, title, ha="left", va="top", fontsize=11, fontweight="bold")
+def figure(rows: int, width: float, row_height: float, columns: int) -> tuple[plt.Figure, np.ndarray]:
+    fig, axes = plt.subplots(1, columns, figsize=(width, row_height * rows + 0.9), squeeze=False, layout="constrained")
     return fig, axes[0]
 
 
 def style(ax: plt.Axes, labels: list[str]) -> None:
     ax.set_yticks(np.arange(len(labels)), labels)
     ax.invert_yaxis()
-    ax.tick_params(length=0)
-    ax.grid(axis="x", color=GRID, linewidth=0.8)
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="x", color=GRID, linewidth=0.6)
     ax.set_axisbelow(True)
 
 
-def change_bars(ax: plt.Axes, table: pd.DataFrame, series: list[tuple[str, str, str]], scale: float, fmt: str) -> None:
-    """One bar per series and row, labelled with its change"""
+def change_bars(ax: plt.Axes, table: pd.DataFrame, series: list[tuple[str, str, str]], scale: float) -> None:
+    """One bar per series and row with its 95% confidence interval"""
     y = np.arange(len(table))
     height = 0.8 / len(series)
-    for j, (column, label, color) in enumerate(series):
-        values = table[column].to_numpy() * scale
-        bars = ax.barh(y + (j - (len(series) - 1) / 2) * height, values, height=height * 0.9, color=color, label=label)
-        ax.bar_label(bars, labels=[fmt.format(round(v, 1) + 0.0) for v in values], padding=2, fontsize=7, color=TEXT)
-    ax.axvline(0, color=TEXT_SECONDARY, linewidth=1)
-    ax.margins(x=0.45)
+    for j, (metric, label, color) in enumerate(series):
+        ax.barh(y + (j - (len(series) - 1) / 2) * height, table[f"{metric}_diff"] * scale, height=height * 0.9,
+                xerr=table[f"{metric}_ci"] * scale, color=color, label=label,
+                error_kw={"elinewidth": 0.8, "capsize": 2, "ecolor": TEXT})
+    ax.axvline(0, color=TEXT, linewidth=0.8)
 
 
 def save(fig: plt.Figure, out: str, name: str) -> None:
@@ -190,25 +189,22 @@ def save(fig: plt.Figure, out: str, name: str) -> None:
     plt.close(fig)
 
 
-def plot_outcome_change(table: pd.DataFrame, out: str, name: str, title: str, basis: str) -> None:
-    fig, (ax,) = figure(len(table), 6.5, f"{title}: Change with information sharing on", 0.6, 1)
-    series = [(f"{m}_diff", m.capitalize(), STATUS[m]) for m in ("success", "crashed", "timeout")]
-    change_bars(ax, table, series, 100, "{:+.0f} pp")
+def plot_outcome_change(table: pd.DataFrame, out: str, name: str) -> None:
+    fig, (ax,) = figure(len(table), 6.5, 0.42, 1)
+    change_bars(ax, table, [(m, m.capitalize(), STATUS[m]) for m in ("success", "crashed", "timeout")], 100)
     style(ax, row_labels(table))
-    ax.set_xlabel(f"% of simulations with sharing on minus % with sharing off ({basis})")
-    ax.legend(ncol=3, loc="lower right", bbox_to_anchor=(1, 1.02), labelcolor=TEXT, fontsize=8)
+    ax.set_xlabel("Change with information sharing on (percentage points)")
+    ax.legend(ncol=3, loc="lower center", bbox_to_anchor=(0.5, 1.0))
     save(fig, out, f"{name}_outcome_change")
 
 
-def plot_driving_change(table: pd.DataFrame, out: str, name: str, title: str, basis: str) -> None:
-    fig, axes = figure(len(table), 6.5, f"{title}: Change with information sharing on", 0.3, len(DRIVING))
+def plot_driving_change(table: pd.DataFrame, out: str, name: str) -> None:
+    fig, axes = figure(len(table), 6.5, 0.25, len(DRIVING))
     for k, (ax, (metric, label, unit)) in enumerate(zip(axes, DRIVING)):
-        change_bars(ax, table, [(f"{metric}_diff", label, SERIES[k])], 1, "{:+.1f} s" if unit == "s" else "{:+.1f}")
+        change_bars(ax, table, [(metric, label, DRIVING_COLOR)], 1)
         style(ax, row_labels(table))
         ax.tick_params(labelleft=k == 0)
-        ax.set_xlabel(f"{label} ({unit})")
-    fig.text(0.5, 0.0, f"Mean with sharing on minus mean with sharing off ({basis})", ha="center", va="bottom",
-             fontsize=9, color=TEXT)
+        ax.set_xlabel(rf"$\Delta$ {label.lower()} ({unit})")
     save(fig, out, f"{name}_driving_change")
 
 
@@ -232,20 +228,18 @@ def report(results_root: str) -> None:
     magnitude = magnitude[~magnitude["condition"].isin(main_runs["condition"])]
     delay = pd.concat([main_runs, magnitude], ignore_index=True)
     experiments = [
-        ("fleet_size", "Fleet size", load(os.path.join(results_root, "fleet_size")), ["straight"], FLEET_ORDER,
-         "straight road"),
-        ("broadcast_delay", "Information broadcast delay", pool_roads(delay), [POOLED], DELAY_ORDER,
-         "straight and two-way roads"),
-        ("obstacle_class", "Obstacle class", pool_roads(load(os.path.join(results_root, "obstacles"))),
-         list(OBSTACLE_NAMES), ["no sharing", "sharing"], "straight and two-way roads"),
+        ("fleet_size", load(os.path.join(results_root, "fleet_size")), ["straight"], FLEET_ORDER),
+        ("broadcast_delay", pool_roads(delay), [POOLED], DELAY_ORDER),
+        ("obstacle_class", pool_roads(load(os.path.join(results_root, "obstacles"))), list(OBSTACLE_NAMES),
+         ["no sharing", "sharing"]),
     ]
-    for name, title, episodes, sets, order, roads in experiments:
+    for name, episodes, sets, order in experiments:
         table = summary(episodes, sets, order)
         report_table(table).to_csv(os.path.join(out, f"{name}_table.csv"), index=False)
         changes = paired(episodes, sets, order)
-        basis = f"{changes['pairs'].max()} simulations per bar, {roads}"
-        plot_outcome_change(changes, out, name, title, basis)
-        plot_driving_change(changes, out, name, title, basis)
+        print(f"{name}: {changes['pairs'].min()}-{changes['pairs'].max()} pairs per row")
+        plot_outcome_change(changes, out, name)
+        plot_driving_change(changes, out, name)
     curved = summary(main_runs, ["curved"], ["no sharing", "sharing"])
     report_table(curved).to_csv(os.path.join(out, "curved_road_table.csv"), index=False)
     print(f"report -> {out}")
