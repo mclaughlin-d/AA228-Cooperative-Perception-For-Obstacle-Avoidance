@@ -6,9 +6,10 @@ Report tables and figures from the sweeps run by sweep.py
 reads <results>/{main,delay_magnitude,obstacles,fleet_size}/results.jsonl and writes to <results>/report/:
     <experiment>_table.csv            the report's table: outcome rates and driving metrics per condition
     <experiment>_table.tex            the same table in LaTeX (booktabs, spanning both columns)
-    <experiment>_change               change in every metric with information sharing on, 2x2 panels, one column wide
+    <experiment>_outcome_change       change in success, crash and timeout rates with information sharing on
+    <experiment>_driving_change       change in delay per agent and speed variance with information sharing on
     curved_road_table.csv             the curved road, quoted in the text
-(figures as png and pdf, drawn at their printed width)
+(figures as png and pdf, drawn one column wide)
 
 Broadcast delay and obstacle class pool the straight and two-way roads; fleet size runs on the straight road.
 """
@@ -27,6 +28,7 @@ PAIR_KEYS = ["scenario_set", "road", "scenario", "seed", "num_agents", "policy"]
 OUTCOMES = ["success", "crashed", "timeout"]
 DRIVING = [("mean_delay", "Delay per agent", "s"), ("mean_speed", "Mean speed", "m/s"),
            ("speed_var", "Speed variance", "m²/s²")]
+PLOTTED_DRIVING = [d for d in DRIVING if d[0] != "mean_speed"]
 POOLED_ROADS = ["straight", "two-way"]
 POOLED = "straight_and_two-way"
 
@@ -63,11 +65,11 @@ plt.rcParams.update(
         "font.family": "serif",
         "font.serif": ["DejaVu Serif"],
         "mathtext.fontset": "dejavuserif",
-        "font.size": 7,
-        "axes.labelsize": 7,
-        "xtick.labelsize": 6,
-        "ytick.labelsize": 7,
-        "legend.fontsize": 7,
+        "font.size": 8,
+        "axes.labelsize": 8,
+        "xtick.labelsize": 7,
+        "ytick.labelsize": 8,
+        "legend.fontsize": 8,
         "legend.frameon": False,
         "savefig.dpi": 300,
         "savefig.bbox": "tight",
@@ -188,30 +190,24 @@ def save(fig: plt.Figure, out: str, name: str) -> None:
     plt.close(fig)
 
 
-def outcome_panel(ax: plt.Axes, table: pd.DataFrame) -> None:
+def plot_outcome_change(table: pd.DataFrame, out: str, name: str) -> None:
+    fig, ax = plt.subplots(figsize=(3.4, 0.38 * len(table) + 0.8), layout="constrained")
     change_bars(ax, table, [(m, m.capitalize(), STATUS[m]) for m in ("success", "crashed", "timeout")], 100)
     style(ax, row_labels(table))
     ax.set_xlabel(r"$\Delta$ rate (percentage points)")
-
-
-def legend(fig: plt.Figure, ax: plt.Axes) -> None:
     fig.legend(*ax.get_legend_handles_labels(), ncol=3, loc="outside upper center", handlelength=1, columnspacing=1)
+    save(fig, out, f"{name}_outcome_change")
 
 
-def plot_change(table: pd.DataFrame, out: str, name: str) -> None:
-    """(a) outcome rates, (b)-(d) driving metrics, one column wide"""
-    fig, axes = plt.subplots(2, 2, figsize=(3.4, 2 * (0.2 * len(table) + 0.55) + 0.3), layout="constrained")
-    axes = axes.ravel()
-    outcome_panel(axes[0], table)
-    for ax, (metric, label, unit) in zip(axes[1:], DRIVING):
+def plot_driving_change(table: pd.DataFrame, out: str, name: str) -> None:
+    fig, axes = plt.subplots(1, len(PLOTTED_DRIVING), figsize=(3.4, 0.2 * len(table) + 0.7), layout="constrained")
+    for k, (ax, (metric, label, unit)) in enumerate(zip(axes, PLOTTED_DRIVING)):
         change_bars(ax, table, [(metric, label, DRIVING_COLOR)], 1)
         style(ax, row_labels(table))
+        ax.tick_params(labelleft=k == 0)
         ax.set_xlabel(rf"$\Delta$ {label.lower()} ({unit})")
-    for k, (ax, letter) in enumerate(zip(axes, "abcd")):
-        ax.tick_params(labelleft=k % 2 == 0)
-        ax.set_title(f"({letter})", loc="left", fontsize=7)
-    legend(fig, axes[0])
-    save(fig, out, f"{name}_change")
+        ax.set_title(f"({'ab'[k]})", loc="left", fontsize=8)
+    save(fig, out, f"{name}_driving_change")
 
 
 def report_table(table: pd.DataFrame) -> pd.DataFrame:
@@ -283,7 +279,8 @@ def report(results_root: str) -> None:
             f.write(latex_table(table, name))
         changes = paired(episodes, sets, order)
         print(f"{name}: {changes['pairs'].min()}-{changes['pairs'].max()} pairs per row")
-        plot_change(changes, out, name)
+        plot_outcome_change(changes, out, name)
+        plot_driving_change(changes, out, name)
     curved = summary(main_runs, ["curved"], ["no sharing", "sharing"])
     report_table(curved).to_csv(os.path.join(out, "curved_road_table.csv"), index=False)
     print(f"report -> {out}")
