@@ -5,10 +5,11 @@ Report tables and figures from the sweeps run by sweep.py
 
 reads <results>/{main,delay_magnitude,obstacles,fleet_size}/results.jsonl and writes to <results>/report/:
     <experiment>_table.csv            the report's table: outcome rates and driving metrics per condition
-    <experiment>_outcome_change       change in success, crash and timeout rates with information sharing on
-    <experiment>_driving_change       change in delay per agent, mean speed and speed variance with sharing on
+    <experiment>_table.tex            the same table in LaTeX (booktabs, spanning both columns)
+    <experiment>_change               change in every metric with information sharing on, 7 in wide (both columns)
+    <experiment>_outcome_change       change in success, crash and timeout rates only, 3.4 in wide (one column)
     curved_road_table.csv             the curved road, quoted in the text
-(figures as png and pdf)
+(figures as png and pdf, drawn at their printed width)
 
 Broadcast delay and obstacle class pool the straight and two-way roads; fleet size runs on the straight road.
 """
@@ -63,11 +64,11 @@ plt.rcParams.update(
         "font.family": "serif",
         "font.serif": ["DejaVu Serif"],
         "mathtext.fontset": "dejavuserif",
-        "font.size": 9,
-        "axes.labelsize": 9,
-        "xtick.labelsize": 8,
-        "ytick.labelsize": 9,
-        "legend.fontsize": 8,
+        "font.size": 8,
+        "axes.labelsize": 8,
+        "xtick.labelsize": 7,
+        "ytick.labelsize": 8,
+        "legend.fontsize": 7,
         "legend.frameon": False,
         "savefig.dpi": 300,
         "savefig.bbox": "tight",
@@ -143,25 +144,24 @@ def condition_label(condition: str) -> str:
     return f"{agents}, {CONDITION_NAMES[sharing].lower()}"
 
 
+SHORT_NAMES = {"sharing": "No delay", "random delay": "Random", "distance delay": "Distance",
+               "stop_and_go": "Stop-and-go"}
+
+
 def change_label(condition: str) -> str:
     """Row label in change figures, where every row is already "information sharing on" """
-    if condition == "sharing":
-        return "No delay"
-    if condition.endswith(", sharing"):
-        return condition.removesuffix(", sharing")
-    return condition_label(condition)
+    if condition in SHORT_NAMES:
+        return SHORT_NAMES[condition]
+    if condition.startswith("uniform delay "):
+        return f"Fixed {condition.removeprefix('uniform delay ')}"
+    return condition.removesuffix(", sharing")
 
 
 def row_labels(table: pd.DataFrame) -> list[str]:
     """Conditions when there is one set, else the sets (one condition each)"""
     if table["scenario_set"].nunique() == 1:
         return [change_label(c) for c in table["condition"]]
-    return [set_label(s) for s in table["scenario_set"]]
-
-
-def figure(rows: int, width: float, row_height: float, columns: int) -> tuple[plt.Figure, np.ndarray]:
-    fig, axes = plt.subplots(1, columns, figsize=(width, row_height * rows + 0.9), squeeze=False, layout="constrained")
-    return fig, axes[0]
+    return [SHORT_NAMES.get(s) or set_label(s) for s in table["scenario_set"]]
 
 
 def style(ax: plt.Axes, labels: list[str]) -> None:
@@ -189,23 +189,38 @@ def save(fig: plt.Figure, out: str, name: str) -> None:
     plt.close(fig)
 
 
-def plot_outcome_change(table: pd.DataFrame, out: str, name: str) -> None:
-    fig, (ax,) = figure(len(table), 6.5, 0.42, 1)
+def outcome_panel(ax: plt.Axes, table: pd.DataFrame) -> None:
     change_bars(ax, table, [(m, m.capitalize(), STATUS[m]) for m in ("success", "crashed", "timeout")], 100)
     style(ax, row_labels(table))
-    ax.set_xlabel("Change with information sharing on (percentage points)")
-    ax.legend(ncol=3, loc="lower center", bbox_to_anchor=(0.5, 1.0))
-    save(fig, out, f"{name}_outcome_change")
+    ax.set_xlabel(r"$\Delta$ rate (percentage points)")
 
 
-def plot_driving_change(table: pd.DataFrame, out: str, name: str) -> None:
-    fig, axes = figure(len(table), 6.5, 0.25, len(DRIVING))
-    for k, (ax, (metric, label, unit)) in enumerate(zip(axes, DRIVING)):
+def legend(fig: plt.Figure, ax: plt.Axes) -> None:
+    fig.legend(*ax.get_legend_handles_labels(), ncol=3, loc="outside upper center", handlelength=1, columnspacing=1)
+
+
+def plot_change(table: pd.DataFrame, out: str, name: str) -> None:
+    """(a) outcome rates, (b)-(d) driving metrics, spanning both columns"""
+    fig, axes = plt.subplots(1, 1 + len(DRIVING), figsize=(7.0, 0.27 * len(table) + 0.8), layout="constrained",
+                             gridspec_kw={"width_ratios": [1.6] + [1] * len(DRIVING)})
+    outcome_panel(axes[0], table)
+    for ax, (metric, label, unit) in zip(axes[1:], DRIVING):
         change_bars(ax, table, [(metric, label, DRIVING_COLOR)], 1)
         style(ax, row_labels(table))
-        ax.tick_params(labelleft=k == 0)
+        ax.tick_params(labelleft=False)
         ax.set_xlabel(rf"$\Delta$ {label.lower()} ({unit})")
-    save(fig, out, f"{name}_driving_change")
+    for ax, letter in zip(axes, "abcd"):
+        ax.set_title(f"({letter})", loc="left", fontsize=8)
+    legend(fig, axes[0])
+    save(fig, out, f"{name}_change")
+
+
+def plot_outcome_change(table: pd.DataFrame, out: str, name: str) -> None:
+    """Outcome rates alone, one column wide"""
+    fig, ax = plt.subplots(figsize=(3.4, 0.3 * len(table) + 0.8), layout="constrained")
+    outcome_panel(ax, table)
+    legend(fig, ax)
+    save(fig, out, f"{name}_outcome_change")
 
 
 def report_table(table: pd.DataFrame) -> pd.DataFrame:
@@ -217,6 +232,43 @@ def report_table(table: pd.DataFrame) -> pd.DataFrame:
     for m, label, unit in DRIVING:
         out[f"{label} ({unit})"] = [f"{v:.1f}" for v in table[m]]
     return out
+
+
+LATEX_TABLES = {
+    "fleet_size": ("Outcome rates and driving metrics by fleet size, straight road, 150 simulations per row.",
+                   ["Agents", "Sharing"]),
+    "broadcast_delay": ("Outcome rates and driving metrics by broadcast delay, straight and two-way roads pooled, "
+                        "300 simulations per row.", ["Condition"]),
+    "obstacle_class": ("Outcome rates and driving metrics by obstacle class, straight and two-way roads pooled, "
+                       "300 simulations per row.", ["Obstacle class", "Sharing"]),
+}
+LATEX_METRICS = ["Success (\\%)", "Crashed (\\%)", "Timeout (\\%)", "Delay (s)", "Speed (m/s)",
+                 "Speed var.\\ (m$^2$/s$^2$)"]
+
+
+LATEX_DELAY_NAMES = {"no sharing": "Sharing off", "random delay": "Random (0--3 s)",
+                     "distance delay": "Distance-based"}
+
+
+def latex_keys(name: str, scenario_set: str, condition: str) -> list[str]:
+    if name == "broadcast_delay":
+        return [LATEX_DELAY_NAMES.get(condition) or change_label(condition)]
+    sharing = "Off" if condition.endswith("no sharing") else "On"
+    if name == "fleet_size":
+        return [condition.split(" ")[0], sharing]
+    return [OBSTACLE_NAMES[scenario_set], sharing]
+
+
+def latex_table(table: pd.DataFrame, name: str) -> str:
+    caption, keys = LATEX_TABLES[name]
+    lines = [r"\begin{table*}[t]", r"\centering", rf"\caption{{{caption}}}", rf"\label{{tab:{name}}}",
+             rf"\begin{{tabular}}{{{'l' * len(keys)}{'r' * len(LATEX_METRICS)}}}", r"\toprule",
+             " & ".join(keys + LATEX_METRICS) + r" \\", r"\midrule"]
+    for _, row in table.iterrows():
+        values = [f"{row[m] * 100:.0f}" for m in OUTCOMES] + [f"{row[m]:.1f}" for m, _, _ in DRIVING]
+        lines.append(" & ".join(latex_keys(name, row["scenario_set"], row["condition"]) + values) + r" \\")
+    lines += [r"\bottomrule", r"\end{tabular}", r"\end{table*}"]
+    return "\n".join(lines) + "\n"
 
 
 def report(results_root: str) -> None:
@@ -236,10 +288,12 @@ def report(results_root: str) -> None:
     for name, episodes, sets, order in experiments:
         table = summary(episodes, sets, order)
         report_table(table).to_csv(os.path.join(out, f"{name}_table.csv"), index=False)
+        with open(os.path.join(out, f"{name}_table.tex"), "w") as f:
+            f.write(latex_table(table, name))
         changes = paired(episodes, sets, order)
         print(f"{name}: {changes['pairs'].min()}-{changes['pairs'].max()} pairs per row")
+        plot_change(changes, out, name)
         plot_outcome_change(changes, out, name)
-        plot_driving_change(changes, out, name)
     curved = summary(main_runs, ["curved"], ["no sharing", "sharing"])
     report_table(curved).to_csv(os.path.join(out, "curved_road_table.csv"), index=False)
     print(f"report -> {out}")
