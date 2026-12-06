@@ -7,7 +7,7 @@ reads <results>/{main,delay_magnitude,obstacles,fleet_size}/results.jsonl and wr
     <experiment>_table.csv            the report's table: outcome rates and driving metrics per condition
     <experiment>_table.tex            the same table in LaTeX (booktabs, spanning both columns)
     <experiment>_outcome_change       change in success, crash and timeout rates with information sharing on
-    <experiment>_driving_change       change in delay per agent and speed variance with information sharing on
+    <experiment>_driving_change       change in mean speed and speed variance with information sharing on
     curved_road_table.csv             the curved road, quoted in the text
 (figures as png and pdf, drawn one column wide)
 
@@ -26,9 +26,7 @@ from matplotlib import pyplot as plt
 
 PAIR_KEYS = ["scenario_set", "road", "scenario", "seed", "num_agents", "policy"]
 OUTCOMES = ["success", "crashed", "timeout"]
-DRIVING = [("mean_delay", "Delay per agent", "s"), ("mean_speed", "Mean speed", "m/s"),
-           ("speed_var", "Speed variance", "m²/s²")]
-PLOTTED_DRIVING = [d for d in DRIVING if d[0] != "mean_speed"]
+DRIVING = [("mean_speed", "Mean speed", "m/s"), ("speed_var", "Speed variance", "m²/s²")]
 POOLED_ROADS = ["straight", "two-way"]
 POOLED = "straight_and_two-way"
 
@@ -200,8 +198,8 @@ def plot_outcome_change(table: pd.DataFrame, out: str, name: str) -> None:
 
 
 def plot_driving_change(table: pd.DataFrame, out: str, name: str) -> None:
-    fig, axes = plt.subplots(1, len(PLOTTED_DRIVING), figsize=(3.4, 0.2 * len(table) + 0.7), layout="constrained")
-    for k, (ax, (metric, label, unit)) in enumerate(zip(axes, PLOTTED_DRIVING)):
+    fig, axes = plt.subplots(1, len(DRIVING), figsize=(3.4, 0.2 * len(table) + 0.7), layout="constrained")
+    for k, (ax, (metric, label, unit)) in enumerate(zip(axes, DRIVING)):
         change_bars(ax, table, [(metric, label, DRIVING_COLOR)], 1)
         style(ax, row_labels(table))
         ax.tick_params(labelleft=k == 0)
@@ -229,7 +227,7 @@ LATEX_TABLES = {
     "obstacle_class": ("Outcome rates and driving metrics by obstacle class, straight and two-way roads pooled, "
                        "300 simulations per row.", ["Obstacle class", "Sharing"]),
 }
-LATEX_METRICS = ["Success (\\%)", "Crashed (\\%)", "Timeout (\\%)", "Delay (s)", "Speed (m/s)",
+LATEX_METRICS = ["Success (\\%)", "Crashed (\\%)", "Timeout (\\%)", "Mean speed (m/s)",
                  "Speed var.\\ (m$^2$/s$^2$)"]
 
 
